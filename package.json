@@ -6,6 +6,7 @@
     "scripts": {
         "dev": "npm run dev --prefix klinik-accounting",
         "build": "npm run build --prefix klinik-accounting",
+        "build:lowmem": "npm run build:lowmem --prefix klinik-accounting",
         "start": "npm run start --prefix klinik-accounting",
         "preview": "npm run preview --prefix klinik-accounting"
     }

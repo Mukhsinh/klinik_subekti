@@ -14,6 +14,8 @@ klinik-accounting/node_modules/
 # Build outputs
 dist/
 klinik-accounting/dist/
+dist.zip
+klinik-accounting/dist.zip
 dist-ssr/
 *.local
 .env

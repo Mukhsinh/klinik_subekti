@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "build:lowmem": "node -e \"import('child_process').then(cp=>cp.execSync('npx vite build',{stdio:'inherit',env:{...process.env,NODE_OPTIONS:'--max-old-space-size=1024'}}))\"",
     "preview": "vite preview",
     "start": "node server.js",
     "lint": "eslint . --ext .js,.jsx --report-unused-disable-directives --max-warnings 0"

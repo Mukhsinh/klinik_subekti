@@ -8,8 +8,13 @@ export default defineConfig({
     alias: { '@': path.resolve(__dirname, './src') },
   },
   build: {
+    sourcemap: false,
+    reportCompressedSize: false,
+    minify: 'esbuild',
     chunkSizeWarningLimit: 1000,
     rollupOptions: {
+      cache: false,
+      maxParallelFileOps: 2,
       output: {
         manualChunks: {
           // React core
