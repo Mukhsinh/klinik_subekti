@@ -1298,3 +1298,138 @@ export function exportCancelledMedicineOutflowPDF({
   const safePeriod = (periodLabel || 'Semua_Periode').replace(/[\s/\\:*?"<>|]+/g, '_')
   doc.save(`Laporan_Obat_Batal_Periksa_${safePeriod}.pdf`)
 }
+
+// ─── Laporan Pengeluaran Stok (Stock Outflow) PDF ─────────────
+export function exportStockOutflowPDF({
+  outflows = [],
+  periodLabel = 'Semua Periode',
+  typeLabel = 'Semua Tipe',
+  statusLabel = 'Semua Status',
+  branchName = '',
+  appSettings = null
+}) {
+  const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' })
+  const pageW = doc.internal.pageSize.getWidth()
+
+  const subtitle = `Periode: ${periodLabel} | Tipe: ${typeLabel} | Status: ${statusLabel}`
+  const startY = addHeader(doc, 'LAPORAN PENGELUARAN STOK (STOCK OUTFLOW)', subtitle, branchName, appSettings)
+
+  const flatRows = []
+  let totalQty = 0
+  let totalHpp = 0
+  let totalSelling = 0
+
+  ;(outflows || []).forEach(o => {
+    const itemsList = Array.isArray(o.items) && o.items.length > 0 ? o.items : []
+    if (itemsList.length === 0) {
+      const hpp = Number(o.totalValue || 0)
+      const sale = Number(o.totalSelling || 0)
+      totalHpp += hpp
+      totalSelling += sale
+      flatRows.push({
+        outflowNumber: o.outflowNumber || '—',
+        date: o.outflowDate || o.createdAt,
+        typeLabel: o.typeLabel || o.outflowType || '—',
+        subject: o.subject || o.patientName || o.description || '—',
+        itemName: o.description || '(Tidak ada rincian item)',
+        quantity: 0,
+        unit: '-',
+        totalCost: hpp,
+        subtotalSale: sale,
+        statusLabel: o.statusLabel || o.status || '—'
+      })
+    } else {
+      itemsList.forEach(it => {
+        const qty = Number(it.quantity || 0)
+        const uCost = Number(it.unitCost ?? it.unit_cost ?? 0)
+        const cost = Number(it.totalCost ?? it.total_cost ?? (qty * uCost))
+        const uSale = Number(it.sellingPrice ?? it.selling_price ?? 0)
+        const sale = Number(it.subtotalSale ?? it.subtotal_sale ?? (qty * uSale))
+        totalQty += qty
+        totalHpp += cost
+        totalSelling += sale
+        flatRows.push({
+          outflowNumber: o.outflowNumber || '—',
+          date: o.outflowDate || o.createdAt,
+          typeLabel: o.typeLabel || o.outflowType || '—',
+          subject: o.subject || o.patientName || o.description || '—',
+          itemName: it.itemName || it.item_name || 'Item',
+          quantity: qty,
+          unit: it.unit || 'Unit',
+          totalCost: cost,
+          subtotalSale: sale,
+          statusLabel: o.statusLabel || o.status || '—'
+        })
+      })
+    }
+  })
+
+  // Summary Box
+  doc.setFillColor(239, 246, 255)
+  doc.setDrawColor(147, 197, 253)
+  doc.roundedRect(14, startY + 1, pageW - 28, 16, 2, 2, 'FD')
+
+  doc.setFontSize(8.5)
+  doc.setFont('helvetica', 'bold')
+  doc.setTextColor(30, 64, 175)
+  doc.text('RINGKASAN LAPORAN PENGELUARAN STOK', 18, startY + 6.5)
+
+  doc.setFontSize(7.8)
+  doc.setFont('helvetica', 'normal')
+  doc.setTextColor(51, 65, 85)
+  doc.text(`Total Transaksi : ${(outflows || []).length} transaksi`, 18, startY + 12.5)
+  doc.text(`Total Unit Keluar : ${totalQty} unit`, 82, startY + 12.5)
+  doc.text(`Total Nilai HPP : ${fmtIDR(totalHpp)}`, 145, startY + 12.5)
+  doc.setFont('helvetica', 'bold')
+  doc.setTextColor(5, 150, 105)
+  doc.text(`Total Nilai Jual: ${fmtIDR(totalSelling)}`, pageW - 18, startY + 12.5, { align: 'right' })
+
+  const tableBody = flatRows.map((r, idx) => [
+    idx + 1,
+    r.outflowNumber,
+    fmtDate(r.date),
+    r.typeLabel,
+    r.subject,
+    r.itemName,
+    `${r.quantity} ${r.unit}`,
+    fmtIDR(r.totalCost),
+    r.subtotalSale > 0 ? fmtIDR(r.subtotalSale) : '—',
+    r.statusLabel
+  ])
+
+  doc.autoTable({
+    startY: startY + 20,
+    head: [['No', 'No. Outflow', 'Tanggal', 'Tipe', 'Pasien / Keterangan', 'Nama Obat / BHP', 'Qty', 'Total HPP', 'Nilai Jual', 'Status']],
+    body: tableBody.length > 0 ? tableBody : [['—', '—', '—', '—', 'Tidak ada data pengeluaran stok sesuai filter', '—', '—', '—', '—', '—']],
+    foot: [['', '', '', '', `TOTAL (${(outflows || []).length} Transaksi)`, '', `${totalQty} Unit`, fmtIDR(totalHpp), fmtIDR(totalSelling), '']],
+    styles: { font: 'helvetica', fontSize: 7.2, cellPadding: 1.8 },
+    headStyles: { fillColor: [4, 100, 199], textColor: 255, fontStyle: 'bold' },
+    footStyles: { fillColor: [241, 245, 249], textColor: [15, 23, 42], fontStyle: 'bold' },
+    columnStyles: {
+      0: { cellWidth: 9, halign: 'center' },
+      1: { cellWidth: 28, fontStyle: 'bold' },
+      2: { cellWidth: 20 },
+      3: { cellWidth: 26 },
+      4: { cellWidth: 46 },
+      5: { cellWidth: 48 },
+      6: { cellWidth: 18, halign: 'right' },
+      7: { cellWidth: 25, halign: 'right' },
+      8: { cellWidth: 25, halign: 'right' },
+      9: { cellWidth: 24, halign: 'center', fontStyle: 'bold' }
+    }
+  })
+
+  const finalY = doc.lastAutoTable.finalY
+  addSignatureBlock(
+    doc,
+    finalY,
+    'Disiapkan Oleh,',
+    'Disetujui Oleh,',
+    'Petugas Farmasi / Gudang',
+    'Kepala Klinik / Penanggung Jawab'
+  )
+  addFooter(doc, appSettings)
+
+  const safePeriod = (periodLabel || 'Semua_Periode').replace(/[\s/\\:*?"<>|]+/g, '_')
+  doc.save(`Laporan_Pengeluaran_Stok_${safePeriod}.pdf`)
+}

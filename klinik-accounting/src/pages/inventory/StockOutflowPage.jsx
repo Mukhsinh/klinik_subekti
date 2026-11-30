@@ -22,7 +22,7 @@ import {
   deleteBillingItemsByBilling,
   deleteStockOutflowItemByBillingAndItem,
 } from '../../lib/db'
-import { Plus, Eye, Trash2, CheckCircle, Package, TrendingDown, Layers, Pill, Stethoscope, UserCheck, AlertCircle, Pencil, Lock, FileText, FileSpreadsheet, XCircle, Bell, ShieldCheck } from 'lucide-react'
+import { Plus, Eye, Trash2, CheckCircle, Package, TrendingDown, Layers, Pill, Stethoscope, UserCheck, AlertCircle, Pencil, Lock, FileText, FileSpreadsheet, XCircle, Bell, ShieldCheck, Download, Filter } from 'lucide-react'
 import Modal from '../../components/ui/Modal'
 import SearchInput from '../../components/ui/SearchInput'
 import SearchableSelect from '../../components/ui/SearchableSelect'
@@ -34,8 +34,8 @@ import {
   depleteFefoPhysicalStock,
   getAvailableStockAsOfDate,
 } from '../../lib/inventoryEngine'
-import { exportCancelledMedicineOutflowPDF } from '../../utils/exportPDF'
-import { exportCancelledMedicineOutflowExcel } from '../../utils/exportExcel'
+import { exportCancelledMedicineOutflowPDF, exportStockOutflowPDF } from '../../utils/exportPDF'
+import { exportCancelledMedicineOutflowExcel, exportStockOutflowExcel } from '../../utils/exportExcel'
 import toast from 'react-hot-toast'
 import { v4 as uuidv4 } from 'uuid'
 
@@ -80,6 +80,16 @@ export default function StockOutflowPage() {
   const [cancelMedEndDate, setCancelMedEndDate] = useState(todayISO())
   const [cancelMedMonth, setCancelMedMonth] = useState(new Date().getMonth() + 1)
   const [cancelMedYear, setCancelMedYear] = useState(new Date().getFullYear())
+
+  // Filter states - Unduh Laporan Pengeluaran Stok (Excel & PDF)
+  const [exportPeriodType, setExportPeriodType] = useState('ALL')
+  const [exportStartDate, setExportStartDate] = useState(todayISO())
+  const [exportEndDate, setExportEndDate] = useState(todayISO())
+  const [exportMonth, setExportMonth] = useState(new Date().getMonth() + 1)
+  const [exportYear, setExportYear] = useState(new Date().getFullYear())
+  const [exportOutflowType, setExportOutflowType] = useState('ALL')
+  const [exportStatusFilter, setExportStatusFilter] = useState('ALL')
+  const [exportSearch, setExportSearch] = useState('')
 
   const activeBranch = useMemo(
     () => (branches || []).find(b => b.id === activeBranchId) || (branches || [])[0] || null,
@@ -274,7 +284,13 @@ export default function StockOutflowPage() {
             const item = pharmacySource.find(p => p.id === itemId)
             const qty = Number(bi.quantity || 1)
             const unitPrice = Number(bi.unitPrice ?? bi.unit_price ?? bi.price ?? 0)
-            const itemCost = Number(item?.purchasePrice || item?.purchase_price || item?.hpp || unitPrice)
+            const matchedBatch = (activeBatches || []).find(
+              b => (b.itemId === itemId || b.item_id === itemId) && Number(b.unitCostPrice ?? b.unit_cost_price ?? 0) > 0
+            )
+            const batchHpp = Number(matchedBatch?.unitCostPrice ?? matchedBatch?.unit_cost_price ?? 0)
+            const itemCost = batchHpp > 0
+              ? batchHpp
+              : Number(item?.purchasePrice || item?.purchase_price || item?.hpp || (unitPrice > 0 ? Math.round(unitPrice / 1.25) : 0))
             const isPaid = billing.status === 'PAID'
 
             list.push({
@@ -1275,6 +1291,109 @@ export default function StockOutflowPage() {
     return (outflows || []).filter(o => o.outflowType !== 'PATIENT_MEDICINE' && !(o.description || '').toLowerCase().includes('obat pasien'))
   }, [outflows])
 
+  // Helper menentukan status efektif transaksi pengeluaran (mempertimbangkan status billing kasir untuk Obat Pasien)
+  const resolveOutflowMeta = (o) => {
+    const isMed = o.outflowType === 'PATIENT_MEDICINE' || (o.description || '').toLowerCase().includes('obat pasien')
+    const linkedBilling = isMed
+      ? (billings || []).find(
+          b =>
+            b.id === (o.billingId || o.billing_id) ||
+            (o.prescriptionNo && o.prescriptionNo !== '—' && (b.billingNumber === o.prescriptionNo || b.billing_number === o.prescriptionNo))
+        )
+      : null
+    const isCancelled = (o.status || '').toUpperCase() === 'CANCELLED' || Boolean(linkedBilling && (linkedBilling.status || '').toUpperCase() === 'CANCELLED')
+    const isPaid = isMed
+      ? Boolean(linkedBilling && ['PAID', 'LUNAS'].includes((linkedBilling.status || '').toUpperCase()))
+      : (o.status === 'POSTED')
+    const curItems = (Array.isArray(o.combinedItems) && o.combinedItems.length > 0) ? o.combinedItems : (itemsByOutflow[o.id] || [])
+    const computedSelling = isMed
+      ? Number(o.totalSelling || o.total_selling || curItems.reduce((s, it) => s + Number(it.subtotalSale || it.subtotal_sale || (Number(it.quantity) * Number(it.sellingPrice || it.selling_price || 0))), 0) || 0)
+      : 0
+
+    let effectiveStatusKey = o.status || 'POSTED'
+    let statusLabel = o.status || 'POSTED'
+    if (isCancelled) {
+      effectiveStatusKey = 'CANCELLED'
+      statusLabel = isMed ? 'BATAL PERIKSA' : 'CANCELLED'
+    } else if (isMed) {
+      effectiveStatusKey = isPaid ? 'LUNAS' : 'BELUM_LUNAS'
+      statusLabel = isPaid ? 'LUNAS' : 'BELUM LUNAS'
+    } else if (o.status === 'POSTED') {
+      statusLabel = 'POSTED'
+    } else if (o.status === 'DRAFT') {
+      statusLabel = 'DRAFT'
+    }
+
+    const typeLabel = isMed
+      ? 'Obat Pasien'
+      : (OUTFLOW_TYPES.find(t => t.value === o.outflowType)?.label || o.outflowType || 'Lainnya')
+
+    const subject = isMed
+      ? (o.patientName || (o.description?.match(/Pasien:\s*([^(]+)/)?.[1]?.trim()) || 'Pasien Umum')
+      : (o.description || 'Pemakaian Internal Klinik')
+
+    const referenceNo = isMed
+      ? (linkedBilling?.billingNumber || linkedBilling?.billing_number || o.prescriptionNo || '—')
+      : (o.outflowNumber || '—')
+
+    return {
+      isMed,
+      linkedBilling,
+      isCancelled,
+      isPaid,
+      curItems,
+      computedSelling,
+      effectiveStatusKey,
+      statusLabel,
+      typeLabel,
+      subject,
+      referenceNo,
+    }
+  }
+
+  const normalizeOutflowForExport = (o) => {
+    const meta = resolveOutflowMeta(o)
+    return {
+      ...o,
+      outflowNumber: o.outflowNumber || o.outflow_number || '—',
+      outflowDate: o.outflowDate || o.outflow_date || o.createdAt,
+      typeLabel: meta.typeLabel,
+      subject: meta.subject,
+      referenceNo: meta.referenceNo,
+      doctorName: o.doctorName && o.doctorName !== '-' ? o.doctorName : (meta.linkedBilling?.doctorName || meta.linkedBilling?.doctor_name || '—'),
+      totalValue: Number(o.totalValue || 0),
+      totalSelling: meta.computedSelling,
+      statusLabel: meta.statusLabel,
+      effectiveStatusKey: meta.effectiveStatusKey,
+      items: meta.curItems,
+    }
+  }
+
+  const normalizeBillingOutflowForExport = (b) => ({
+    id: b.id,
+    outflowNumber: b.referenceNumber || '—',
+    outflowDate: b.date,
+    outflowType: 'BILLING',
+    typeLabel: 'Billing Kasir',
+    subject: b.patientName || '—',
+    referenceNo: b.referenceNumber || '—',
+    doctorName: '—',
+    description: b.itemName || 'Obat / BHP Kasir',
+    totalValue: Number(b.totalValue || 0),
+    totalSelling: 0,
+    statusLabel: b.paymentStatus || (b.isPaid ? 'LUNAS' : 'BELUM LUNAS'),
+    effectiveStatusKey: b.isPaid ? 'LUNAS' : 'BELUM_LUNAS',
+    items: [{
+      itemName: b.itemName || 'Obat / BHP Kasir',
+      quantity: Number(b.quantity || 0),
+      unit: 'Unit',
+      unitCost: Number(b.unitCost || 0),
+      totalCost: Number(b.totalValue || 0),
+      sellingPrice: 0,
+      subtotalSale: 0,
+    }],
+  })
+
   const filtered = useMemo(() => {
     let result = []
 
@@ -1288,7 +1407,15 @@ export default function StockOutflowPage() {
     }
 
     if (statusFilter !== 'ALL') {
-      result = result.filter(o => o.status === statusFilter)
+      result = result.filter(o => {
+        const meta = resolveOutflowMeta(o)
+        if (statusFilter === 'CANCELLED') return meta.isCancelled
+        if (statusFilter === 'POSTED') return !meta.isCancelled && o.status === 'POSTED'
+        if (statusFilter === 'DRAFT') return !meta.isCancelled && o.status === 'DRAFT'
+        if (statusFilter === 'LUNAS') return !meta.isCancelled && meta.isMed && meta.isPaid
+        if (statusFilter === 'BELUM_LUNAS') return !meta.isCancelled && meta.isMed && !meta.isPaid
+        return o.status === statusFilter
+      })
     }
 
     if (search) {
@@ -1316,7 +1443,179 @@ export default function StockOutflowPage() {
       const numB = b.outflowNumber || b.outflow_number || ''
       return numB.localeCompare(numA)
     })
-  }, [consolidatedPatientMedOutflows, internalOutflows, activeViewTab, statusFilter, search])
+  }, [consolidatedPatientMedOutflows, internalOutflows, billings, itemsByOutflow, activeViewTab, statusFilter, search])
+
+  // Data terfilter untuk Modal Unduh Laporan Pengeluaran Stok (Excel & PDF)
+  const exportFilteredOutflows = useMemo(() => {
+    let source = []
+    if (exportOutflowType === 'BILLING') {
+      source = (billingOutflows || []).map(normalizeBillingOutflowForExport)
+    } else {
+      const combined = [...consolidatedPatientMedOutflows, ...internalOutflows].map(normalizeOutflowForExport)
+      if (exportOutflowType === 'ALL') {
+        source = combined
+      } else if (exportOutflowType === 'PATIENT_MEDICINE') {
+        source = combined.filter(o => o.outflowType === 'PATIENT_MEDICINE' || (o.description || '').toLowerCase().includes('obat pasien'))
+      } else if (exportOutflowType === 'INTERNAL_ALL') {
+        source = combined.filter(o => o.outflowType !== 'PATIENT_MEDICINE' && !(o.description || '').toLowerCase().includes('obat pasien'))
+      } else {
+        source = combined.filter(o => o.outflowType === exportOutflowType)
+      }
+    }
+
+    // Filter Periode
+    if (exportPeriodType === 'DAILY') {
+      source = source.filter(o => {
+        const d = (o.outflowDate || o.createdAt || '').split('T')[0]
+        if (exportStartDate && d < exportStartDate) return false
+        if (exportEndDate && d > exportEndDate) return false
+        return true
+      })
+    } else if (exportPeriodType === 'MONTHLY') {
+      source = source.filter(o => {
+        const d = new Date(o.outflowDate || o.createdAt)
+        return d.getFullYear() === Number(exportYear) && (d.getMonth() + 1) === Number(exportMonth)
+      })
+    } else if (exportPeriodType === 'YEARLY') {
+      source = source.filter(o => new Date(o.outflowDate || o.createdAt).getFullYear() === Number(exportYear))
+    }
+
+    // Filter Status
+    if (exportStatusFilter !== 'ALL') {
+      source = source.filter(o => {
+        if (exportStatusFilter === 'ACTIVE') return o.effectiveStatusKey !== 'CANCELLED'
+        return o.effectiveStatusKey === exportStatusFilter
+      })
+    }
+
+    // Filter Kata Kunci
+    if (exportSearch.trim()) {
+      const q = exportSearch.trim().toLowerCase()
+      source = source.filter(o =>
+        (o.outflowNumber || '').toLowerCase().includes(q) ||
+        (o.subject || '').toLowerCase().includes(q) ||
+        (o.referenceNo || '').toLowerCase().includes(q) ||
+        (o.doctorName || '').toLowerCase().includes(q) ||
+        (o.description || '').toLowerCase().includes(q) ||
+        (o.items || []).some(it => (it.itemName || it.item_name || '').toLowerCase().includes(q))
+      )
+    }
+
+    return source.sort((a, b) => {
+      const dStrA = (a.outflowDate || a.createdAt || '').split('T')[0]
+      const dStrB = (b.outflowDate || b.createdAt || '').split('T')[0]
+      if (dStrA && dStrB && dStrA !== dStrB) return dStrB.localeCompare(dStrA)
+      return (b.outflowNumber || '').localeCompare(a.outflowNumber || '')
+    })
+  }, [
+    consolidatedPatientMedOutflows,
+    internalOutflows,
+    billingOutflows,
+    billings,
+    itemsByOutflow,
+    exportPeriodType,
+    exportStartDate,
+    exportEndDate,
+    exportMonth,
+    exportYear,
+    exportOutflowType,
+    exportStatusFilter,
+    exportSearch,
+  ])
+
+  const exportPeriodLabel = useMemo(() => {
+    const MONTHS_ID = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember']
+    if (exportPeriodType === 'DAILY') {
+      if (exportStartDate && exportEndDate) {
+        return exportStartDate === exportEndDate ? fmtDate(exportStartDate) : `${fmtDate(exportStartDate)} s/d ${fmtDate(exportEndDate)}`
+      }
+      if (exportStartDate) return `Mulai ${fmtDate(exportStartDate)}`
+      if (exportEndDate) return `Sampai ${fmtDate(exportEndDate)}`
+    }
+    if (exportPeriodType === 'MONTHLY') return `${MONTHS_ID[Number(exportMonth) - 1] || exportMonth} ${exportYear}`
+    if (exportPeriodType === 'YEARLY') return `Tahun ${exportYear}`
+    return 'Semua Periode'
+  }, [exportPeriodType, exportStartDate, exportEndDate, exportMonth, exportYear])
+
+  const exportTypeLabel = useMemo(() => {
+    if (exportOutflowType === 'ALL') return 'Semua Tipe Pengeluaran'
+    if (exportOutflowType === 'INTERNAL_ALL') return 'Pemakaian Internal & Non-Pasien'
+    if (exportOutflowType === 'BILLING') return 'Sinkronisasi Billing Kasir'
+    return OUTFLOW_TYPES.find(t => t.value === exportOutflowType)?.label || exportOutflowType
+  }, [exportOutflowType])
+
+  const exportStatusLabel = useMemo(() => {
+    const map = {
+      ALL: 'Semua Status',
+      ACTIVE: 'Aktif (Non-Batal)',
+      LUNAS: 'Lunas di Kasir',
+      BELUM_LUNAS: 'Belum Lunas di Kasir',
+      POSTED: 'Posted (Internal)',
+      DRAFT: 'Draft',
+      CANCELLED: 'Dibatalkan (Batal Periksa)',
+    }
+    return map[exportStatusFilter] || exportStatusFilter
+  }, [exportStatusFilter])
+
+  const openExportReportModal = () => {
+    // Pre-sync filter modal dengan tab & status aktif agar praktis
+    if (activeViewTab === 'PATIENT_MEDICINE') setExportOutflowType('PATIENT_MEDICINE')
+    else if (activeViewTab === 'INTERNAL') setExportOutflowType('INTERNAL_ALL')
+    else if (activeViewTab === 'BILLING') setExportOutflowType('BILLING')
+    else setExportOutflowType('ALL')
+
+    setExportStatusFilter(statusFilter || 'ALL')
+    setExportSearch(search || '')
+    setModal('export_report')
+  }
+
+  const handleQuickExport = (format) => {
+    const rows = activeViewTab === 'BILLING'
+      ? (billingOutflows || []).map(normalizeBillingOutflowForExport)
+      : filtered.map(normalizeOutflowForExport)
+
+    if (rows.length === 0) {
+      toast.error('Tidak ada data pengeluaran stok pada tampilan saat ini untuk diunduh.')
+      return
+    }
+
+    const tabLabelMap = {
+      ALL: 'Semua Pengeluaran',
+      PATIENT_MEDICINE: 'Obat Pasien (Apotek)',
+      INTERNAL: 'Pemakaian Internal & Donasi',
+      BILLING: 'Sinkronisasi Billing Kasir',
+    }
+    const statusLabelMap = {
+      ALL: 'Semua Status',
+      DRAFT: 'Draft',
+      POSTED: 'Posted',
+      LUNAS: 'Lunas',
+      BELUM_LUNAS: 'Belum Lunas',
+      CANCELLED: 'Dibatalkan',
+    }
+
+    const payload = {
+      outflows: rows,
+      periodLabel: 'Semua Periode',
+      typeLabel: tabLabelMap[activeViewTab] || 'Semua Pengeluaran',
+      statusLabel: activeViewTab === 'BILLING' ? 'Semua Status' : (statusLabelMap[statusFilter] || statusFilter),
+      branchName: activeBranch?.entityName || '',
+      appSettings,
+    }
+
+    try {
+      if (format === 'excel') {
+        exportStockOutflowExcel(payload)
+        toast.success(`Laporan Pengeluaran Stok Excel (${rows.length} transaksi) berhasil diunduh.`)
+      } else {
+        exportStockOutflowPDF(payload)
+        toast.success(`Laporan Pengeluaran Stok PDF (${rows.length} transaksi) berhasil diunduh.`)
+      }
+    } catch (err) {
+      console.error('[handleQuickExport] Error:', err)
+      toast.error(`Gagal mengunduh laporan: ${err.message}`)
+    }
+  }
 
   const selectedItems = useMemo(() => {
     if (!selected?.id) return []
@@ -1365,6 +1664,15 @@ export default function StockOutflowPage() {
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-lg font-semibold text-sm text-primary-700 bg-primary-50 hover:bg-primary-100 border border-primary-200 shadow-sm transition-all font-sans"
+            onClick={openExportReportModal}
+            title="Filter & Unduh Laporan Pengeluaran Stok (Excel & PDF)"
+          >
+            <Download className="w-4 h-4 text-primary-600" />
+            <span>Unduh Laporan</span>
+          </button>
           <button
             type="button"
             className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-lg font-semibold text-sm text-red-700 bg-red-50 hover:bg-red-100 border border-red-200 shadow-sm transition-all font-sans"
@@ -1519,7 +1827,7 @@ export default function StockOutflowPage() {
               <Package className="w-4 h-4" />
               <span>Semua Pengeluaran</span>
               <span className="text-xs px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 font-mono font-bold">
-                {fmtNum((outflows || []).length)}
+                {fmtNum(consolidatedPatientMedOutflows.length + internalOutflows.length)}
               </span>
             </button>
 
@@ -1587,44 +1895,38 @@ export default function StockOutflowPage() {
                   onChange={e => setStatusFilter(e.target.value)}
                 >
                   <option value="ALL">Semua Status</option>
-                  <option value="DRAFT">Draft</option>
+                  <option value="LUNAS">Lunas (Obat Pasien)</option>
+                  <option value="BELUM_LUNAS">Belum Lunas (Obat Pasien)</option>
                   <option value="POSTED">Posted</option>
+                  <option value="DRAFT">Draft</option>
                   <option value="CANCELLED">Dibatalkan (Batal Periksa)</option>
                 </select>
-                {statusFilter === 'CANCELLED' && (
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      className="btn-secondary text-xs py-1.5 px-2.5 flex items-center gap-1 border-red-200 text-red-700 hover:bg-red-50"
-                      onClick={() => {
-                        exportCancelledMedicineOutflowPDF({
-                          cancelledOutflows: cancelledPatientOutflows,
-                          periodLabel: 'Semua Periode',
-                          branchName: activeBranch?.entityName || '',
-                          appSettings
-                        })
-                        toast.success('Laporan PDF Obat Batal Periksa berhasil diunduh.')
-                      }}
-                    >
-                      <FileText className="w-3.5 h-3.5 text-red-600" />Unduh PDF
-                    </button>
-                    <button
-                      type="button"
-                      className="btn-success text-xs py-1.5 px-2.5 flex items-center gap-1"
-                      onClick={() => {
-                        exportCancelledMedicineOutflowExcel({
-                          cancelledOutflows: cancelledPatientOutflows,
-                          periodLabel: 'Semua Periode',
-                          branchName: activeBranch?.entityName || '',
-                          appSettings
-                        })
-                        toast.success('Laporan Excel Obat Batal Periksa berhasil diunduh.')
-                      }}
-                    >
-                      <FileSpreadsheet className="w-3.5 h-3.5" />Unduh Excel
-                    </button>
-                  </div>
-                )}
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    className="btn-secondary text-xs py-1.5 px-2.5 flex items-center gap-1 border-slate-300 text-slate-700 hover:bg-slate-100"
+                    onClick={openExportReportModal}
+                    title="Atur filter periode, tipe, dan status sebelum mengunduh laporan"
+                  >
+                    <Filter className="w-3.5 h-3.5 text-primary-600" />Filter Unduhan
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-success text-xs py-1.5 px-2.5 flex items-center gap-1"
+                    onClick={() => handleQuickExport('excel')}
+                    title="Unduh data pengeluaran stok pada tabel ini dalam format Excel (.xlsx)"
+                  >
+                    <FileSpreadsheet className="w-3.5 h-3.5" />Excel
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-secondary text-xs py-1.5 px-2.5 flex items-center gap-1 border-red-200 text-red-700 hover:bg-red-50"
+                    onClick={() => handleQuickExport('pdf')}
+                    title="Unduh data pengeluaran stok pada tabel ini dalam format PDF (.pdf)"
+                  >
+                    <FileText className="w-3.5 h-3.5 text-red-600" />PDF
+                  </button>
+                </div>
                 <span className="ml-auto text-sm text-slate-500 font-sans font-medium">
                   Menampilkan <strong>{fmtNum(filtered.length)}</strong> pengeluaran
                 </span>
@@ -1810,7 +2112,38 @@ export default function StockOutflowPage() {
 
         {/* Billing Outflows Tab */}
         {activeViewTab === 'BILLING' && (
-          <div className="w-full overflow-x-auto">
+          <>
+            <div className="card-body border-b border-slate-100">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="text-xs text-slate-600 font-medium">
+                  Riwayat sinkronisasi pengeluaran obat &amp; BHP dari transaksi Billing Kasir ({fmtNum(billingOutflows.length)} item)
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    className="btn-secondary text-xs py-1.5 px-2.5 flex items-center gap-1 border-slate-300 text-slate-700 hover:bg-slate-100"
+                    onClick={openExportReportModal}
+                  >
+                    <Filter className="w-3.5 h-3.5 text-primary-600" />Filter Unduhan
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-success text-xs py-1.5 px-2.5 flex items-center gap-1"
+                    onClick={() => handleQuickExport('excel')}
+                  >
+                    <FileSpreadsheet className="w-3.5 h-3.5" />Excel
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-secondary text-xs py-1.5 px-2.5 flex items-center gap-1 border-red-200 text-red-700 hover:bg-red-50"
+                    onClick={() => handleQuickExport('pdf')}
+                  >
+                    <FileText className="w-3.5 h-3.5 text-red-600" />PDF
+                  </button>
+                </div>
+              </div>
+            </div>
+            <div className="w-full overflow-x-auto">
             <table className="w-full text-left border-collapse table-auto">
               <thead>
                 <tr className="bg-slate-100 border-b border-slate-200 text-[11px] font-bold text-slate-700 uppercase tracking-wider">
@@ -1869,6 +2202,7 @@ export default function StockOutflowPage() {
               )}
             </table>
           </div>
+          </>
         )}
       </div>
 
@@ -2657,6 +2991,279 @@ export default function StockOutflowPage() {
                       <td className="text-center">
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">
                           ✓ Stok Utuh
+                        </span>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </Modal>
+
+      {/* ═══ Modal Filter & Unduh Laporan Pengeluaran Stok (Excel & PDF) ═══ */}
+      <Modal
+        open={modal === 'export_report'}
+        onClose={() => setModal(null)}
+        title="Unduh Laporan Pengeluaran Stok (Excel & PDF)"
+        size="xl"
+        footer={
+          <div className="flex flex-wrap items-center justify-between gap-2 w-full">
+            <span className="text-xs text-slate-400">
+              Dokumen laporan dilengkapi Kop Surat Klinik, Ringkasan HPP &amp; Nilai Jual, Rincian Item, dan Blok Tanda Tangan.
+            </span>
+            <div className="flex items-center gap-2">
+              <button type="button" className="btn-secondary" onClick={() => setModal(null)}>Tutup</button>
+              <button
+                type="button"
+                className="btn-secondary flex items-center gap-1.5 border-red-200 text-red-700 hover:bg-red-50 disabled:opacity-50"
+                disabled={exportFilteredOutflows.length === 0}
+                onClick={() => {
+                  if (exportFilteredOutflows.length === 0) {
+                    toast.error('Tidak ada data yang sesuai filter untuk diunduh.')
+                    return
+                  }
+                  exportStockOutflowPDF({
+                    outflows: exportFilteredOutflows,
+                    periodLabel: exportPeriodLabel,
+                    typeLabel: exportTypeLabel,
+                    statusLabel: exportStatusLabel,
+                    branchName: activeBranch?.entityName || '',
+                    appSettings
+                  })
+                  toast.success(`Laporan PDF Pengeluaran Stok (${exportFilteredOutflows.length} transaksi) berhasil diunduh.`)
+                }}
+              >
+                <FileText className="w-4 h-4 text-red-600" />
+                Unduh PDF
+              </button>
+              <button
+                type="button"
+                className="btn-success flex items-center gap-1.5 disabled:opacity-50"
+                disabled={exportFilteredOutflows.length === 0}
+                onClick={() => {
+                  if (exportFilteredOutflows.length === 0) {
+                    toast.error('Tidak ada data yang sesuai filter untuk diunduh.')
+                    return
+                  }
+                  exportStockOutflowExcel({
+                    outflows: exportFilteredOutflows,
+                    periodLabel: exportPeriodLabel,
+                    typeLabel: exportTypeLabel,
+                    statusLabel: exportStatusLabel,
+                    branchName: activeBranch?.entityName || '',
+                    appSettings
+                  })
+                  toast.success(`Laporan Excel Pengeluaran Stok (${exportFilteredOutflows.length} transaksi) berhasil diunduh.`)
+                }}
+              >
+                <FileSpreadsheet className="w-4 h-4" />
+                Unduh Excel
+              </button>
+            </div>
+          </div>
+        }
+      >
+        <div className="space-y-4">
+          {/* Filter Controls */}
+          <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <p className="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
+                <Filter className="w-3.5 h-3.5 text-primary-600" /> Filter Laporan Pengeluaran Stok
+              </p>
+              <button
+                type="button"
+                className="text-xs font-semibold text-primary-600 hover:text-primary-800"
+                onClick={() => {
+                  setExportPeriodType('ALL')
+                  setExportOutflowType('ALL')
+                  setExportStatusFilter('ALL')
+                  setExportSearch('')
+                }}
+              >
+                Reset Semua Filter
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <div>
+                <label className="form-label text-xs">Filter Periode</label>
+                <select className="form-select text-sm" value={exportPeriodType} onChange={e => setExportPeriodType(e.target.value)}>
+                  <option value="ALL">Semua Periode</option>
+                  <option value="DAILY">Harian / Rentang Tanggal</option>
+                  <option value="MONTHLY">Bulanan</option>
+                  <option value="YEARLY">Tahunan</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="form-label text-xs">Tipe Pengeluaran</label>
+                <select className="form-select text-sm" value={exportOutflowType} onChange={e => setExportOutflowType(e.target.value)}>
+                  <option value="ALL">Semua Tipe Pengeluaran</option>
+                  <option value="PATIENT_MEDICINE">Pengeluaran Obat Pasien (Apotek)</option>
+                  <option value="INTERNAL_ALL">Semua Pemakaian Internal &amp; Non-Pasien</option>
+                  <option value="INTERNAL_USE">Pemakaian Internal / Operasional</option>
+                  <option value="DONATION">Donasi</option>
+                  <option value="SAMPLE">Sampel Gratis</option>
+                  <option value="WASTE">Barang Rusak / Terbuang</option>
+                  <option value="OTHER">Lainnya</option>
+                  <option value="BILLING">Sinkronisasi Billing Kasir</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="form-label text-xs">Status Transaksi</label>
+                <select className="form-select text-sm" value={exportStatusFilter} onChange={e => setExportStatusFilter(e.target.value)}>
+                  <option value="ALL">Semua Status</option>
+                  <option value="ACTIVE">Aktif (Non-Batal)</option>
+                  <option value="LUNAS">Lunas di Kasir</option>
+                  <option value="BELUM_LUNAS">Belum Lunas di Kasir</option>
+                  <option value="POSTED">Posted (Internal)</option>
+                  <option value="DRAFT">Draft</option>
+                  <option value="CANCELLED">Dibatalkan (Batal Periksa)</option>
+                </select>
+              </div>
+            </div>
+
+            {/* Dynamic Period Sub-filters + Search */}
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              {exportPeriodType === 'DAILY' && (
+                <>
+                  <div>
+                    <label className="form-label text-xs">Tanggal Awal</label>
+                    <input type="date" className="form-input text-sm" value={exportStartDate} onChange={e => setExportStartDate(e.target.value)} />
+                  </div>
+                  <div>
+                    <label className="form-label text-xs">Tanggal Akhir</label>
+                    <input type="date" className="form-input text-sm" value={exportEndDate} onChange={e => setExportEndDate(e.target.value)} />
+                  </div>
+                </>
+              )}
+              {exportPeriodType === 'MONTHLY' && (
+                <>
+                  <div>
+                    <label className="form-label text-xs">Bulan</label>
+                    <select className="form-select text-sm" value={exportMonth} onChange={e => setExportMonth(Number(e.target.value))}>
+                      {['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'].map((m, idx) => (
+                        <option key={idx} value={idx + 1}>{m}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="form-label text-xs">Tahun</label>
+                    <input type="number" className="form-input text-sm" value={exportYear} onChange={e => setExportYear(Number(e.target.value))} />
+                  </div>
+                </>
+              )}
+              {exportPeriodType === 'YEARLY' && (
+                <div>
+                  <label className="form-label text-xs">Tahun</label>
+                  <input type="number" className="form-input text-sm" value={exportYear} onChange={e => setExportYear(Number(e.target.value))} />
+                </div>
+              )}
+              <div className={exportPeriodType === 'ALL' ? 'md:col-span-3' : (exportPeriodType === 'YEARLY' ? 'md:col-span-2' : 'md:col-span-1')}>
+                <label className="form-label text-xs">Filter Kata Kunci (No. Outflow / Pasien / Nama Obat / Dokter)</label>
+                <input
+                  type="text"
+                  className="form-input text-sm"
+                  value={exportSearch}
+                  onChange={e => setExportSearch(e.target.value)}
+                  placeholder="Ketik nama obat, pasien, dokter, atau nomor pengeluaran..."
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* Summary Preview KPIs */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div className="rounded-xl bg-blue-50 border border-blue-200 p-3">
+              <p className="text-[11px] text-blue-700 font-semibold">Total Transaksi</p>
+              <p className="text-lg font-extrabold text-blue-900 mt-0.5">{fmtNum(exportFilteredOutflows.length)} trx</p>
+            </div>
+            <div className="rounded-xl bg-slate-50 border border-slate-200 p-3">
+              <p className="text-[11px] text-slate-600 font-semibold">Total Unit Keluar</p>
+              <p className="text-lg font-extrabold text-slate-800 font-mono mt-0.5">
+                {fmtNum(exportFilteredOutflows.reduce((s, o) => s + (o.items || []).reduce((ss, it) => ss + Number(it.quantity || 0), 0), 0))} unit
+              </p>
+            </div>
+            <div className="rounded-xl bg-purple-50 border border-purple-200 p-3">
+              <p className="text-[11px] text-purple-700 font-semibold">Total Nilai HPP</p>
+              <p className="text-lg font-extrabold text-purple-900 font-mono mt-0.5">
+                {fmtIDR(exportFilteredOutflows.reduce((s, o) => s + Number(o.totalValue || 0), 0))}
+              </p>
+            </div>
+            <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-3">
+              <p className="text-[11px] text-emerald-700 font-semibold">Total Nilai Jual</p>
+              <p className="text-lg font-extrabold text-emerald-900 font-mono mt-0.5">
+                {fmtIDR(exportFilteredOutflows.reduce((s, o) => s + Number(o.totalSelling || 0), 0))}
+              </p>
+            </div>
+          </div>
+
+          {/* Preview Table */}
+          <div className="border border-slate-200 rounded-xl overflow-hidden max-h-72 overflow-y-auto">
+            <table className="table-base text-xs">
+              <thead className="sticky top-0 bg-slate-100 z-10">
+                <tr>
+                  <th className="text-center w-10">No</th>
+                  <th>No. Outflow</th>
+                  <th>Tanggal</th>
+                  <th>Tipe</th>
+                  <th>Pasien / Keterangan</th>
+                  <th>Item Obat &amp; BHP</th>
+                  <th className="text-right">Total HPP</th>
+                  <th className="text-right">Nilai Jual</th>
+                  <th className="text-center">Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                {exportFilteredOutflows.length === 0 ? (
+                  <tr>
+                    <td colSpan={9} className="text-center py-10 text-slate-400">
+                      Tidak ada data pengeluaran stok yang sesuai filter unduhan.
+                    </td>
+                  </tr>
+                ) : (
+                  exportFilteredOutflows.map((o, idx) => (
+                    <tr key={`${o.id}-${idx}`} className="hover:bg-slate-50">
+                      <td className="text-center text-slate-400">{idx + 1}</td>
+                      <td className="font-mono font-bold text-primary-700 whitespace-nowrap">{o.outflowNumber}</td>
+                      <td className="whitespace-nowrap">{fmtDate(o.outflowDate || o.createdAt)}</td>
+                      <td className="whitespace-nowrap">{o.typeLabel}</td>
+                      <td>
+                        <div className="font-bold text-slate-800">{o.subject}</div>
+                        {o.referenceNo && o.referenceNo !== '—' && o.referenceNo !== o.outflowNumber && (
+                          <div className="text-[10px] font-mono text-slate-500">{o.referenceNo}</div>
+                        )}
+                      </td>
+                      <td>
+                        {(o.items || []).length > 0 ? (
+                          <div className="space-y-0.5">
+                            {o.items.map((it, i) => (
+                              <div key={i} className="flex justify-between gap-2">
+                                <span>• {it.itemName || it.item_name}</span>
+                                <span className="font-mono font-bold shrink-0">{fmtNum(it.quantity)} {it.unit || 'Unit'}</span>
+                              </div>
+                            ))}
+                          </div>
+                        ) : (
+                          <span className="text-slate-400 italic">—</span>
+                        )}
+                      </td>
+                      <td className="text-right font-mono whitespace-nowrap">{fmtIDR(o.totalValue || 0)}</td>
+                      <td className="text-right font-mono font-bold text-emerald-700 whitespace-nowrap">
+                        {o.totalSelling > 0 ? fmtIDR(o.totalSelling) : '—'}
+                      </td>
+                      <td className="text-center whitespace-nowrap">
+                        <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                          o.effectiveStatusKey === 'CANCELLED'
+                            ? 'bg-red-100 text-red-700'
+                            : (o.effectiveStatusKey === 'LUNAS' || o.effectiveStatusKey === 'POSTED')
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : 'bg-amber-100 text-amber-800'
+                        }`}>
+                          {o.statusLabel}
                         </span>
                       </td>
                     </tr>

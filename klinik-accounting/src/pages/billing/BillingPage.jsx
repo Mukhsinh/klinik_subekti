@@ -539,7 +539,19 @@ export default function BillingPage() {
         const pItem = (pharmacyItems || []).find(p => p.id === line.itemId)
         const qty = parseInt(line.qty) || 1
         const price = parseFloat(line.price) || 0
-        const unitCost = Number(pItem?.purchasePrice || pItem?.purchase_price || pItem?.hpp || (price * 0.8))
+        const itemBatches = (invBatches || []).filter(
+          b => (b.itemId === line.itemId || b.item_id === line.itemId) && Number(b.unitCostPrice ?? b.unit_cost_price ?? 0) > 0
+        )
+        const batchUnitCost = Number(
+          itemBatches.find(b => Number(b.quantityCurrent ?? b.quantity_current ?? 0) > 0)?.unitCostPrice ??
+          itemBatches.find(b => Number(b.quantityCurrent ?? b.quantity_current ?? 0) > 0)?.unit_cost_price ??
+          itemBatches[0]?.unitCostPrice ??
+          itemBatches[0]?.unit_cost_price ??
+          0
+        )
+        const unitCost = batchUnitCost > 0
+          ? batchUnitCost
+          : Number(pItem?.purchasePrice || pItem?.purchase_price || pItem?.hpp || (price > 0 ? Math.round(price / 1.25) : 0))
         return {
           id: uuidv4(),
           outflow_id: outflowId,

@@ -814,8 +814,38 @@ export function useStore() {
     }
 
     if (remaining > 0) {
-      const fallbackCost = Number(item?.purchasePrice || item?.purchase_price || item?.hpp || item?.unitCostPrice || item?.sellingPrice || 0)
-      let targetBatch = activeBatches[0] || (s.invBatches || []).find(b => b.itemId === itemId)
+      // Resolusi HPP (Harga Beli) secara ketat — TIDAK BOLEH menggunakan harga jual (sellingPrice) sebagai HPP!
+      // Prioritas: (1) batch terpilih/tersedia di inventory_batches, (2) riwayat batch item ini,
+      // (3) riwayat kartu stok GRN/SALDO_AWAL, (4) field purchasePrice/hpp jika ada, (5) estimasi HPP (sellingPrice / 1.25) hanya jika tidak ada riwayat beli sama sekali.
+      let targetBatch = activeBatches[0] || itemBatchesAll.find(b => Number(b.unitCostPrice ?? b.unit_cost_price ?? 0) > 0) || itemBatchesAll[0]
+
+      const batchHistoryCost = Number(
+        targetBatch?.unitCostPrice ??
+        targetBatch?.unit_cost_price ??
+        itemBatchesAll.find(b => Number(b.unitCostPrice ?? b.unit_cost_price ?? 0) > 0)?.unitCostPrice ??
+        0
+      )
+
+      const ledgerHistoryCost = (() => {
+        if (batchHistoryCost > 0) return batchHistoryCost
+        const hist = (getState().stockLedger || s.stockLedger || []).find(
+          l => (l.itemId === itemId || l.item_id === itemId) &&
+            ['GRN', 'SALDO_AWAL'].includes(String(l.transactionType || l.transaction_type || '').toUpperCase()) &&
+            Number(l.unitCost ?? l.unit_cost ?? 0) > 0
+        )
+        return Number(hist?.unitCost ?? hist?.unit_cost ?? 0)
+      })()
+
+      const itemMasterCost = Number(item?.purchasePrice || item?.purchase_price || item?.hpp || item?.unitCostPrice || 0)
+      const sellingPriceRef = Number(item?.sellingPrice || item?.selling_price || 0)
+      const resolvedHppCost = batchHistoryCost > 0
+        ? batchHistoryCost
+        : (ledgerHistoryCost > 0
+          ? ledgerHistoryCost
+          : (itemMasterCost > 0
+            ? itemMasterCost
+            : (sellingPriceRef > 0 ? Math.round(sellingPriceRef / 1.25) : 0)))
+
       if (!targetBatch) {
         const newBId = uuidv4()
         const batchNum = `BTH-${new Date().getFullYear()}-${(item?.itemCode || itemId).slice(0, 8)}`
@@ -826,24 +856,25 @@ export function useStore() {
             batch_number: batchNum,
             quantity_received: remaining,
             quantity_current: 0,
-            unit_cost_price: fallbackCost,
-            selling_price: Number(item?.sellingPrice || item?.selling_price || fallbackCost * 1.25),
+            unit_cost_price: resolvedHppCost,
+            selling_price: sellingPriceRef || Math.round(resolvedHppCost * 1.25),
             grn_reference: 'DIRECT-BILLING',
             supplier_name: 'Direct Billing',
             expiry_date: `${new Date().getFullYear() + 2}-12-31`,
             received_at: new Date().toISOString(),
             created_at: new Date().toISOString()
           })
-          targetBatch = { id: newBId, batchNumber: batchNum, unitCostPrice: fallbackCost, quantityCurrent: 0 }
+          targetBatch = { id: newBId, batchNumber: batchNum, unitCostPrice: resolvedHppCost, quantityCurrent: 0 }
         } catch (_) {}
       }
 
       if (targetBatch) {
+        const effectiveBatchHpp = Number(targetBatch.unitCostPrice ?? targetBatch.unit_cost_price ?? 0) || resolvedHppCost
         depletedList.push({
           batchId: targetBatch.id,
           batchNumber: targetBatch.batchNumber || 'DIRECT-BILLING',
           qty: remaining,
-          unitCostPrice: fallbackCost || Number(targetBatch.unitCostPrice || 0),
+          unitCostPrice: effectiveBatchHpp,
           expiryDate: targetBatch.expiryDate || new Date().toISOString(),
           coaCOGSCode,
           coaInventoryCode,
@@ -1661,7 +1692,8 @@ export function useStore() {
         item.itemId,
         item.quantity,
         outflowNumber,
-        outflowId
+        s.activeBranchId,
+        outflowDate
       )
       cogsDetails.push(...depletedBatches)
     }

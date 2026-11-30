@@ -862,3 +862,170 @@ export function exportCancelledMedicineOutflowExcel({
   const safePeriod = (periodLabel || 'Semua_Periode').replace(/[\s/\\:*?"<>|]+/g, '_')
   XLSX.writeFile(wb, `Laporan_Obat_Batal_Periksa_${safePeriod}.xlsx`)
 }
+
+// ─── Laporan Pengeluaran Stok (Stock Outflow) Excel ───────────
+export function exportStockOutflowExcel({
+  outflows = [],
+  periodLabel = 'Semua Periode',
+  typeLabel = 'Semua Tipe',
+  statusLabel = 'Semua Status',
+  branchName = '',
+  appSettings = null
+}) {
+  const CLINIC = getClinicName(appSettings)
+  const contactLine = [appSettings?.address, appSettings?.phone ? `Telp: ${appSettings.phone}` : ''].filter(Boolean).join(' | ')
+  const nowFormatted = getFormalTimestamp()
+
+  const flatRows = []
+  let totalQty = 0
+  let totalHpp = 0
+  let totalSelling = 0
+
+  ;(outflows || []).forEach(o => {
+    const itemsList = Array.isArray(o.items) && o.items.length > 0 ? o.items : []
+    if (itemsList.length === 0) {
+      const hpp = Number(o.totalValue || 0)
+      const sale = Number(o.totalSelling || 0)
+      totalHpp += hpp
+      totalSelling += sale
+      flatRows.push({
+        outflowNumber: o.outflowNumber || '-',
+        date: o.outflowDate || o.createdAt,
+        typeLabel: o.typeLabel || o.outflowType || '-',
+        subject: o.subject || o.patientName || o.description || '-',
+        referenceNo: o.referenceNo || o.prescriptionNo || '-',
+        doctorName: o.doctorName || '-',
+        itemName: o.description || '(Tidak ada rincian item)',
+        quantity: 0,
+        unit: '-',
+        unitCost: 0,
+        totalCost: hpp,
+        sellingPrice: 0,
+        subtotalSale: sale,
+        statusLabel: o.statusLabel || o.status || '-'
+      })
+    } else {
+      itemsList.forEach(it => {
+        const qty = Number(it.quantity || 0)
+        const uCost = Number(it.unitCost ?? it.unit_cost ?? 0)
+        const cost = Number(it.totalCost ?? it.total_cost ?? (qty * uCost))
+        const uSale = Number(it.sellingPrice ?? it.selling_price ?? 0)
+        const sale = Number(it.subtotalSale ?? it.subtotal_sale ?? (qty * uSale))
+        totalQty += qty
+        totalHpp += cost
+        totalSelling += sale
+        flatRows.push({
+          outflowNumber: o.outflowNumber || '-',
+          date: o.outflowDate || o.createdAt,
+          typeLabel: o.typeLabel || o.outflowType || '-',
+          subject: o.subject || o.patientName || o.description || '-',
+          referenceNo: o.referenceNo || o.prescriptionNo || '-',
+          doctorName: o.doctorName || '-',
+          itemName: it.itemName || it.item_name || 'Item',
+          quantity: qty,
+          unit: it.unit || 'Unit',
+          unitCost: uCost,
+          totalCost: cost,
+          sellingPrice: uSale,
+          subtotalSale: sale,
+          statusLabel: o.statusLabel || o.status || '-'
+        })
+      })
+    }
+  })
+
+  const aoaData = [
+    [CLINIC],
+    ...(contactLine ? [[contactLine]] : []),
+    [],
+    ['LAPORAN PENGELUARAN STOK (STOCK OUTFLOW)'],
+    [`Periode: ${periodLabel} | Tipe: ${typeLabel} | Status: ${statusLabel}`],
+    ...(branchName ? [[`Cabang: ${branchName}`]] : []),
+    [`Tanggal Cetak Otomatis: ${nowFormatted} WIB`],
+    [],
+    ['RINGKASAN PENGELUARAN STOK'],
+    ['Total Transaksi Pengeluaran', `${(outflows || []).length} transaksi`],
+    ['Total Baris Item Keluar', `${flatRows.length} baris`],
+    ['Total Kuantitas Keluar', `${totalQty} unit`],
+    ['Total Nilai HPP (Rp)', totalHpp],
+    ['Total Nilai Jual Obat Pasien (Rp)', totalSelling],
+    [],
+    [
+      'No.',
+      'No. Pengeluaran',
+      'Tanggal',
+      'Tipe Pengeluaran',
+      'Pasien / Keterangan',
+      'No. Billing / Ref',
+      'Dokter',
+      'Nama Obat / BHP',
+      'Qty',
+      'Satuan',
+      'HPP/Unit (Rp)',
+      'Total HPP (Rp)',
+      'Harga Jual (Rp)',
+      'Subtotal Jual (Rp)',
+      'Status'
+    ]
+  ]
+
+  if (flatRows.length > 0) {
+    flatRows.forEach((r, idx) => {
+      aoaData.push([
+        idx + 1,
+        r.outflowNumber,
+        fmtDate(r.date),
+        r.typeLabel,
+        r.subject,
+        r.referenceNo,
+        r.doctorName,
+        r.itemName,
+        r.quantity,
+        r.unit,
+        r.unitCost,
+        r.totalCost,
+        r.sellingPrice,
+        r.subtotalSale,
+        r.statusLabel
+      ])
+    })
+  } else {
+    aoaData.push(['-', '-', '-', '-', 'Tidak ada data pengeluaran stok sesuai filter', '-', '-', '-', 0, '-', 0, 0, 0, 0, '-'])
+  }
+
+  aoaData.push([
+    '',
+    '',
+    '',
+    '',
+    `TOTAL (${(outflows || []).length} Transaksi)`,
+    '',
+    '',
+    '',
+    totalQty,
+    '',
+    '',
+    totalHpp,
+    '',
+    totalSelling,
+    ''
+  ])
+
+  aoaData.push(
+    [],
+    ['Disiapkan Oleh,', '', '', '', '', '', '', '', '', 'Disetujui Oleh,'],
+    [],
+    [],
+    ['( Petugas Farmasi / Gudang )', '', '', '', '', '', '', '', '', '( Kepala Klinik / Penanggung Jawab )'],
+    [],
+    [getFooterText(appSettings)]
+  )
+
+  const wb = XLSX.utils.book_new()
+  const ws = XLSX.utils.aoa_to_sheet(aoaData)
+  autoWidthAOA(ws, aoaData)
+
+  XLSX.utils.book_append_sheet(wb, ws, 'Pengeluaran Stok')
+  const safePeriod = (periodLabel || 'Semua_Periode').replace(/[\s/\\:*?"<>|]+/g, '_')
+  XLSX.writeFile(wb, `Laporan_Pengeluaran_Stok_${safePeriod}.xlsx`)
+}

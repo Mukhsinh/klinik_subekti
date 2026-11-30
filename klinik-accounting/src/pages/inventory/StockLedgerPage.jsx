@@ -155,18 +155,24 @@ export default function StockLedgerPage() {
 
           if (itemId && !processedBillingKeys.has(key)) {
             processedBillingKeys.add(key)
+            const matchedBatch = (effectiveBatches || []).find(
+              b => (b.itemId === itemId || b.item_id === itemId) && Number(b.unitCostPrice ?? b.unit_cost_price ?? 0) > 0
+            )
+            const unitSell = Number(bi.unitPrice) || 0
+            const hppUnitCost = Number(matchedBatch?.unitCostPrice ?? matchedBatch?.unit_cost_price ?? 0) || (unitSell > 0 ? Math.round(unitSell / 1.25) : 0)
+            const qtyOut = Number(bi.quantity) || 0
             list.push({
               id: bi.id,
-              batchId: 'DIRECT-BILLING',
+              batchId: matchedBatch?.id || 'DIRECT-BILLING',
               itemId: itemId,
               transactionType: 'BILLING',
               referenceId: bi.id,
               referenceNumber: refNo,
               quantityIn: 0,
-              quantityOut: Number(bi.quantity) || 0,
+              quantityOut: qtyOut,
               balanceAfter: 0,
-              unitCost: Number(bi.unitPrice) || 0,
-              totalValue: (Number(bi.quantity) || 0) * (Number(bi.unitPrice) || 0),
+              unitCost: hppUnitCost,
+              totalValue: qtyOut * hppUnitCost,
               notes: `Pengeluaran Obat Pasien (${refNo}) [Billing Kasir]`,
               loggedAt: billing?.visitDate || billing?.createdAt || new Date().toISOString(),
             })

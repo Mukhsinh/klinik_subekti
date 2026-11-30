@@ -71,11 +71,14 @@ export default function LedgerPage() {
       .filter(i => i && i.accountCode === selectedCode && entryMap[i.journalEntryId])
       .map(i => {
         const je = entryMap[i.journalEntryId] || {}
+        const lineDesc = i.description && i.description !== je.description
+          ? `${i.description}${je.description ? ` — ${je.description}` : ''}`
+          : (i.description || je.description || '')
         return {
           ...i,
           transactionDate: je.transactionDate,
           entryNumber: je.entryNumber,
-          description: je.description,
+          description: lineDesc,
           entryType: je.entryType,
           createdAt: je.createdAt || je.created_at || je.postedAt || je.posted_at || null,
           debit: parseFloat(i.debit || 0),
@@ -202,6 +205,16 @@ export default function LedgerPage() {
         </div>
       )}
 
+      {/* Inventory Valuation Note for 1-13-% accounts */}
+      {selectedCode.startsWith('1-13') && (
+        <div className="rounded-xl border border-blue-200 bg-blue-50/70 px-4 py-2.5 text-xs text-blue-800 flex items-center justify-between gap-2">
+          <span>
+            <strong>Basis Pencatatan Buku Besar Persediaan:</strong> Seluruh penambahan (GRN/Saldo Awal) dan pengurangan pemakaian obat pasien/internal dicatat menggunakan <strong>Harga Beli / HPP (Metode FEFO/FIFO)</strong>, bukan harga jual.
+          </span>
+          <span className="badge badge-blue text-[10px] font-bold shrink-0">Basis HPP</span>
+        </div>
+      )}
+
       {/* Ledger table */}
       {!selectedCode ? (
         <div className="card card-body text-center py-16 text-slate-400">
@@ -243,7 +256,7 @@ export default function LedgerPage() {
                     <td className={`font-mono text-xs ${e.isOpeningBalance ? 'text-blue-700 font-bold' : 'text-primary-700'}`}>
                       {e.entryNumber}
                     </td>
-                    <td className="text-sm max-w-[220px] truncate">{e.description}</td>
+                    <td className="text-sm max-w-[320px] truncate" title={e.description}>{e.description}</td>
                     <td className="text-right amount-debit text-sm">{e.debit > 0 ? fmtIDR(e.debit) : ''}</td>
                     <td className="text-right amount-credit text-sm">{e.credit > 0 ? fmtIDR(e.credit) : ''}</td>
                     <td className="text-right font-mono font-medium text-sm">{fmtIDR(Math.abs(e.runningBalance))}</td>

@@ -11,16 +11,26 @@ import Modal from '../../components/ui/Modal'
 import Alert from '../../components/ui/Alert'
 
 export default function InventoryItemOpeningBalancePage() {
-    const { activeBranchId, branches, appSettings, refreshAll } = useStore()
+    const { activeBranchId, branches, appSettings, refreshAll, logActivity } = useStore()
     const [pharmacyItems, setPharmacyItems] = useState([])
     const [invBatches, setInvBatches] = useState([])
-    const [lockedItemIds, setLockedItemIds] = useState(new Set())
+    const [existingOpeningItemIds, setExistingOpeningItemIds] = useState(new Set())
+    const [transactedItemIds, setTransactedItemIds] = useState(new Set())
     const [searchTerm, setSearchTerm] = useState('')
     const [fiscalYear, setFiscalYear] = useState(new Date().getFullYear())
     const [editableBalances, setEditableBalances] = useState({})
     const [touchedItemIds, setTouchedItemIds] = useState(new Set())
     const [saving, setSaving] = useState(false)
+    const [saveNotice, setSaveNotice] = useState(null)
     const [loading, setLoading] = useState(true)
+
+    // Item yang sudah memiliki saldo awal ATAU sudah memiliki transaksi stok tidak boleh ditimpa
+    const lockedItemIds = useMemo(() => {
+        const combined = new Set()
+        existingOpeningItemIds.forEach(id => combined.add(id))
+        transactedItemIds.forEach(id => combined.add(id))
+        return combined
+    }, [existingOpeningItemIds, transactedItemIds])
 
     // Import modal state
     const [importModal, setImportModal] = useState(false)
@@ -46,31 +56,29 @@ export default function InventoryItemOpeningBalancePage() {
 
             if (itemsError) throw itemsError
 
-            // Fetch batches dengan batch_number SALDO-AWAL
-            const { data: batchesData, error: batchesError } = await supabase
+            // Fetch seluruh batch inventaris untuk mendeteksi saldo awal & transaksi penerimaan (GRN)
+            const { data: allBatchesData, error: batchesError } = await supabase
                 .from('inventory_batches')
                 .select('*')
-                .like('batch_number', '%SALDO-AWAL%')
 
             if (batchesError) throw batchesError
 
-            // Petakan batch SALDO-AWAL yang ada per item_id
-            const saldoAwalBatchByItem = {}
-            ;(batchesData || []).forEach(b => {
-                saldoAwalBatchByItem[b.item_id] = b
-            })
+            const isSaldoAwalBatch = (b) => {
+                const bNum = String(b?.batch_number || '').toUpperCase()
+                const grnRef = String(b?.grn_reference || '').toUpperCase()
+                return bNum.includes('SALDO-AWAL') || grnRef === 'SALDO-AWAL'
+            }
 
-            // Item terkunci HANYA jika SUDAH memiliki batch SALDO-AWAL dan batch tersebut
-            // telah mengalami mutasi pengeluaran (quantity_out > 0 pada kartu stok atau quantity_current < quantity_received).
-            // Item yang belum memiliki batch SALDO-AWAL atau batch saldo awalnya belum termutasi TIDAK PERNAH dikunci!
-            const { data: transData, error: transError } = await supabase
+            const batchesData = (allBatchesData || []).filter(isSaldoAwalBatch)
+
+            // Fetch kartu stok untuk mendeteksi item yang sudah memiliki saldo awal atau transaksi stok
+            const { data: allLedgerData, error: ledgerError } = await supabase
                 .from('stock_ledger_cards')
-                .select('batch_id, item_id, transaction_type, reference_number, reference_id, quantity_out')
-                .gt('quantity_out', 0)
+                .select('batch_id, item_id, transaction_type, reference_number, reference_id, quantity_in, quantity_out')
 
-            if (transError) throw transError
+            if (ledgerError) throw ledgerError
 
-            // Fetch paid billings to verify that BILLING transactions are truly completed/paid
+            // Fetch paid billings untuk memastikan transaksi BILLING benar-benar sudah lunas (PAID)
             const { data: paidBillings } = await supabase
                 .from('patient_billings')
                 .select('id, billing_number')
@@ -82,35 +90,40 @@ export default function InventoryItemOpeningBalancePage() {
                 if (b.billing_number) paidBillingKeys.add(b.billing_number)
             })
 
-            const lockedSet = new Set()
+            const existingOpeningSet = new Set()
+            const transactedSet = new Set()
 
-            // 1. Kunci jika stok fisik pada batch SALDO-AWAL sudah berkurang (termutasi)
-            for (const b of (batchesData || [])) {
-                if (Number(b.quantity_received ?? 0) > 0 && Number(b.quantity_current ?? 0) < Number(b.quantity_received ?? 0)) {
-                    lockedSet.add(b.item_id)
-                }
-            }
-
-            // 2. Kunci jika terdapat mutasi keluar riil yang spesifik mengambil dari batch SALDO-AWAL
-            for (const t of (transData || [])) {
-                if (!t.item_id) continue
-                const saBatch = saldoAwalBatchByItem[t.item_id]
-                // Jika item belum punya batch saldo awal, lewati (jangan pernah dikunci!)
-                if (!saBatch) continue
-
-                // Pengeluaran hanya relevan mengunci saldo awal jika terjadi pada batch saldo awal itu sendiri
-                if (t.batch_id === saBatch.id) {
-                    const transType = (t.transaction_type || '').toUpperCase()
-                    if (transType === 'BILLING') {
-                        if (paidBillingKeys.has(t.reference_number) || paidBillingKeys.has(t.reference_id)) {
-                            lockedSet.add(t.item_id)
-                        }
-                    } else if (['OUTFLOW', 'EXPIRED', 'DAMAGED', 'TRANSFER_OUT'].includes(transType)) {
-                        lockedSet.add(t.item_id)
+            // 1. Identifikasi item yang sudah memiliki batch SALDO-AWAL atau batch non-saldo-awal (GRN, dll)
+            for (const b of (allBatchesData || [])) {
+                if (!b.item_id) continue
+                if (isSaldoAwalBatch(b)) {
+                    existingOpeningSet.add(b.item_id)
+                    if (Number(b.quantity_received ?? 0) > 0 && Number(b.quantity_current ?? 0) < Number(b.quantity_received ?? 0)) {
+                        transactedSet.add(b.item_id)
                     }
+                } else {
+                    transactedSet.add(b.item_id)
                 }
             }
-            setLockedItemIds(lockedSet)
+
+            // 2. Identifikasi item yang sudah tercatat di stock_ledger_cards (saldo awal maupun transaksi mutasi)
+            for (const t of (allLedgerData || [])) {
+                if (!t.item_id) continue
+                const transType = String(t.transaction_type || '').toUpperCase()
+                const refNum = String(t.reference_number || '').toUpperCase()
+                if (transType === 'SALDO_AWAL' || refNum === 'SALDO-AWAL') {
+                    existingOpeningSet.add(t.item_id)
+                } else if (transType === 'BILLING' || transType === 'PATIENT_SALE') {
+                    if (paidBillingKeys.has(t.reference_number) || paidBillingKeys.has(t.reference_id)) {
+                        transactedSet.add(t.item_id)
+                    }
+                } else {
+                    transactedSet.add(t.item_id)
+                }
+            }
+
+            setExistingOpeningItemIds(existingOpeningSet)
+            setTransactedItemIds(transactedSet)
 
             // Normalize data
             const normalizedItems = (itemsData || []).map(item => ({
@@ -174,7 +187,7 @@ export default function InventoryItemOpeningBalancePage() {
 
     const handleQtyChange = (itemId, val) => {
         if (lockedItemIds.has(itemId)) {
-            toast.error('Item ini sudah memiliki transaksi sehingga saldo awal terkunci dan tidak dapat diubah.')
+            toast.error('Item ini sudah memiliki data saldo awal/transaksi sehingga tidak dapat ditimpa.')
             return
         }
         setTouchedItemIds(prev => new Set([...prev, itemId]))
@@ -197,7 +210,7 @@ export default function InventoryItemOpeningBalancePage() {
 
     const handleCostChange = (itemId, val) => {
         if (lockedItemIds.has(itemId)) {
-            toast.error('Item ini sudah memiliki transaksi sehingga HPP saldo awal terkunci.')
+            toast.error('Item ini sudah memiliki data saldo awal/transaksi sehingga HPP tidak dapat ditimpa.')
             return
         }
         setTouchedItemIds(prev => new Set([...prev, itemId]))
@@ -238,7 +251,7 @@ export default function InventoryItemOpeningBalancePage() {
 
     const handleExpiryChange = (itemId, val) => {
         if (lockedItemIds.has(itemId)) {
-            toast.error('Item ini sudah memiliki transaksi sehingga tanggal kadaluarsa saldo awal terkunci.')
+            toast.error('Item ini sudah memiliki data saldo awal/transaksi sehingga tanggal kadaluarsa tidak dapat ditimpa.')
             return
         }
         setTouchedItemIds(prev => new Set([...prev, itemId]))
@@ -254,265 +267,209 @@ export default function InventoryItemOpeningBalancePage() {
         })
     }
 
-    // Save functionality for current state or explicit data
-    const saveToDatabase = async (balancesMapToSave = editableBalances) => {
+    // Save functionality — HANYA mengisi baris yang belum memiliki data/transaksi (tidak menimpa data yang sudah ada)
+    const saveToDatabase = async (balancesMapToSave = editableBalances, { skippedFromImport = 0 } = {}) => {
         setSaving(true)
+        const targetYear = Number(fiscalYear) || new Date().getFullYear()
+        const openingDate = `${targetYear}-01-01`
+        const openingIso = `${targetYear}-01-01T00:00:00.000Z`
+        const defaultExpiryDate = `${targetYear}-12-31`
+
+        // Notifikasi langsung saat proses penyimpanan dimulai
+        const savingToastId = toast.loading('Sedang menyimpan saldo awal item ke database & menyinkronkan tabel terkait...')
+        setSaveNotice({
+            type: 'info',
+            title: 'Sedang Menyimpan Data...',
+            message: 'Memverifikasi baris yang belum memiliki data/transaksi, menyimpan ke Kartu Stok, dan menyinkronkan ke Saldo Awal Laporan Keuangan...'
+        })
+
+        const insertedBatchIds = []
         try {
-            // Otomatis tanggal 1 Januari pada tahun fiskal terpilih & default kadaluarsa 31 Desember tahun yang sama
-            const targetYear = Number(fiscalYear) || new Date().getFullYear()
-            const openingDate = `${targetYear}-01-01`
-            const openingIso = `${targetYear}-01-01T00:00:00.000Z`
-            const defaultExpiryDate = `${targetYear}-12-31`
+            // 1. Verifikasi segar langsung ke database agar baris yang sudah ada data/transaksinya PASTI tidak ditimpa
+            const [
+                { data: freshBatches, error: freshBatchErr },
+                { data: freshLedger, error: freshLedgerErr },
+                { data: paidBillings },
+            ] = await Promise.all([
+                supabase.from('inventory_batches').select('id, item_id, batch_number, grn_reference, quantity_received, unit_cost_price'),
+                supabase.from('stock_ledger_cards').select('item_id, transaction_type, reference_number, reference_id'),
+                supabase.from('patient_billings').select('id, billing_number').eq('status', 'PAID'),
+            ])
 
-            // Item yang sudah ada mutasi operasional tidak boleh diubah
-            const entries = Object.entries(balancesMapToSave)
-                .filter(([itemId]) => !lockedItemIds.has(itemId))
-                .map(([itemId, val]) => ({
+            if (freshBatchErr) throw freshBatchErr
+            if (freshLedgerErr) throw freshLedgerErr
+
+            const paidBillingKeys = new Set()
+            ;(paidBillings || []).forEach(b => {
+                if (b.id) paidBillingKeys.add(b.id)
+                if (b.billing_number) paidBillingKeys.add(b.billing_number)
+            })
+
+            const freshProtectedItemIds = new Set()
+            ;(freshBatches || []).forEach(b => {
+                if (b.item_id) freshProtectedItemIds.add(b.item_id)
+            })
+            ;(freshLedger || []).forEach(t => {
+                if (!t.item_id) return
+                const transType = String(t.transaction_type || '').toUpperCase()
+                if (transType === 'BILLING' || transType === 'PATIENT_SALE') {
+                    if (paidBillingKeys.has(t.reference_number) || paidBillingKeys.has(t.reference_id)) {
+                        freshProtectedItemIds.add(t.item_id)
+                    }
+                } else {
+                    freshProtectedItemIds.add(t.item_id)
+                }
+            })
+
+            // 2. Saring HANYA baris yang belum punya data/transaksi dan memiliki Qty > 0
+            let skippedExistingCount = skippedFromImport
+            const entriesToInsert = []
+
+            for (const [itemId, val] of Object.entries(balancesMapToSave)) {
+                const qty = Number(val?.quantity) || 0
+                const unitCost = Number(val?.unitCost) || 0
+                const expiryDate = val?.expiryDate || defaultExpiryDate
+
+                if (freshProtectedItemIds.has(itemId)) {
+                    // Jangan timpa baris yang sudah memiliki saldo awal atau transaksi
+                    if (balancesMapToSave !== editableBalances && qty > 0) {
+                        skippedExistingCount++
+                    }
+                    continue
+                }
+
+                if (qty <= 0) continue
+
+                const pharmacyItem = pharmacyItems.find(p => p.id === itemId)
+                if (!pharmacyItem) continue
+
+                entriesToInsert.push({
                     itemId,
-                    quantity: Number(val?.quantity) || 0,
-                    unitCost: Number(val?.unitCost) || 0,
-                    expiryDate: val?.expiryDate || defaultExpiryDate,
-                }))
+                    pharmacyItem,
+                    quantity: qty,
+                    unitCost,
+                    expiryDate,
+                })
+            }
 
-            if (entries.length === 0) {
-                toast.error('Tidak ada item yang dapat disimpan atau semua item telah terkunci transaksi.')
+            if (entriesToInsert.length === 0) {
+                const infoMsg = skippedExistingCount > 0
+                    ? `Tidak ada baris baru yang disimpan. ${skippedExistingCount} item yang sudah memiliki data/transaksi dilewati agar tidak ditimpa.`
+                    : 'Tidak ada baris baru dengan Qty > 0 untuk disimpan. Baris yang sudah memiliki data/transaksi tidak ditimpa.'
+                toast.dismiss(savingToastId)
+                toast(infoMsg, { icon: 'ℹ️', duration: 4500 })
+                setSaveNotice({
+                    type: 'warning',
+                    title: 'Tidak Ada Data Baru untuk Disimpan',
+                    message: infoMsg,
+                })
                 return false
             }
 
-            let savedCount = 0
+            // 3. Siapkan payload batch insert untuk inventory_batches & stock_ledger_cards
+            const batchesPayload = []
+            const ledgerPayload = []
 
-            for (const item of entries) {
-                const pharmacyItem = pharmacyItems.find(p => p.id === item.itemId)
-                if (!pharmacyItem) continue
+            for (const item of entriesToInsert) {
+                const batchId = uuidv4()
+                insertedBatchIds.push(batchId)
+                const sellingPrice = Number(item.pharmacyItem.sellingPrice || item.pharmacyItem.selling_price || (item.unitCost * 1.25))
+                const batchNumber = `SALDO-AWAL-${item.pharmacyItem.itemCode || item.pharmacyItem.id.substring(0, 8)}`
 
-                // Check if batch already exists
-                const existingBatch = invBatches.find(
-                    b => b.itemId === item.itemId && b.batchNumber.includes('SALDO-AWAL')
-                )
+                batchesPayload.push({
+                    id: batchId,
+                    item_id: item.itemId,
+                    batch_number: batchNumber,
+                    expiry_date: item.expiryDate || defaultExpiryDate,
+                    manufacture_date: openingDate,
+                    unit_cost_price: item.unitCost,
+                    selling_price: sellingPrice,
+                    quantity_received: item.quantity,
+                    quantity_current: item.quantity,
+                    grn_reference: 'SALDO-AWAL',
+                    supplier_name: 'Saldo Awal Sistem',
+                    received_at: openingIso,
+                    created_at: openingIso,
+                })
 
-                if (item.quantity > 0) {
-                    if (existingBatch) {
-                        const isUnchanged =
-                            Number(existingBatch.quantityReceived ?? 0) === item.quantity &&
-                            Number(existingBatch.quantityCurrent ?? 0) === item.quantity &&
-                            Number(existingBatch.unitCostPrice ?? 0) === item.unitCost &&
-                            String(existingBatch.expiryDate || '').split('T')[0] === String(item.expiryDate || defaultExpiryDate).split('T')[0] &&
-                            !touchedItemIds.has(item.itemId) &&
-                            balancesMapToSave === editableBalances
-
-                        if (isUnchanged) continue
-
-                        // Update existing batch (inventory_batches tidak memiliki kolom updated_at)
-                        const { error: updateError } = await supabase
-                            .from('inventory_batches')
-                            .update({
-                                quantity_received: item.quantity,
-                                quantity_current: item.quantity,
-                                unit_cost_price: item.unitCost,
-                                expiry_date: item.expiryDate || defaultExpiryDate,
-                                manufacture_date: openingDate,
-                                received_at: openingIso,
-                            })
-                            .eq('id', existingBatch.id)
-
-                        if (updateError) throw updateError
-
-                        // Periksa apakah sudah ada kartu stok SALDO_AWAL untuk batch ini
-                        const { data: existingLedgerList, error: ledgerLookupErr } = await supabase
-                            .from('stock_ledger_cards')
-                            .select('id')
-                            .eq('batch_id', existingBatch.id)
-                            .eq('transaction_type', 'SALDO_AWAL')
-                            .limit(1)
-
-                        if (ledgerLookupErr) throw ledgerLookupErr
-                        const existingLedger = existingLedgerList?.[0]
-
-                        if (existingLedger) {
-                            const { error: ledgerUpdateErr } = await supabase
-                                .from('stock_ledger_cards')
-                                .update({
-                                    quantity_in: item.quantity,
-                                    balance_after: item.quantity,
-                                    unit_cost: item.unitCost,
-                                    total_value: item.quantity * item.unitCost,
-                                    logged_at: openingIso
-                                })
-                                .eq('id', existingLedger.id)
-                            if (ledgerUpdateErr) throw ledgerUpdateErr
-                        } else {
-                            const { error: ledgerInsertErr } = await supabase
-                                .from('stock_ledger_cards')
-                                .insert({
-                                    id: uuidv4(),
-                                    batch_id: existingBatch.id,
-                                    item_id: item.itemId,
-                                    transaction_type: 'SALDO_AWAL',
-                                    reference_id: existingBatch.id,
-                                    reference_number: 'SALDO-AWAL',
-                                    quantity_in: item.quantity,
-                                    quantity_out: 0,
-                                    balance_after: item.quantity,
-                                    unit_cost: item.unitCost,
-                                    total_value: item.quantity * item.unitCost,
-                                    notes: 'Saldo awal persediaan item',
-                                    logged_at: openingIso
-                                })
-                            if (ledgerInsertErr) throw ledgerInsertErr
-                        }
-                    } else {
-                        // Create new batch
-                        const batchId = uuidv4()
-                        const sellingPrice = Number(pharmacyItem.sellingPrice || pharmacyItem.selling_price || (item.unitCost * 1.25))
-                        const { error: batchError } = await supabase
-                            .from('inventory_batches')
-                            .insert({
-                                id: batchId,
-                                item_id: item.itemId,
-                                batch_number: `SALDO-AWAL-${pharmacyItem.itemCode || pharmacyItem.id.substring(0, 8)}`,
-                                expiry_date: item.expiryDate || defaultExpiryDate,
-                                manufacture_date: openingDate,
-                                unit_cost_price: item.unitCost,
-                                selling_price: sellingPrice,
-                                quantity_received: item.quantity,
-                                quantity_current: item.quantity,
-                                grn_reference: 'SALDO-AWAL',
-                                supplier_name: 'Saldo Awal Sistem',
-                                received_at: openingIso,
-                                created_at: openingIso
-                            })
-
-                        if (batchError) throw batchError
-
-                        // Create stock ledger entry
-                        const { error: ledgerErr } = await supabase
-                            .from('stock_ledger_cards')
-                            .insert({
-                                id: uuidv4(),
-                                batch_id: batchId,
-                                item_id: item.itemId,
-                                transaction_type: 'SALDO_AWAL',
-                                reference_id: batchId,
-                                reference_number: 'SALDO-AWAL',
-                                quantity_in: item.quantity,
-                                quantity_out: 0,
-                                balance_after: item.quantity,
-                                unit_cost: item.unitCost,
-                                total_value: item.quantity * item.unitCost,
-                                notes: 'Saldo awal persediaan item',
-                                logged_at: openingIso
-                            })
-                        if (ledgerErr) throw ledgerErr
-                    }
-                    savedCount++
-                } else if (existingBatch) {
-                    const isUnchangedZero =
-                        Number(existingBatch.quantityReceived ?? 0) === 0 &&
-                        Number(existingBatch.quantityCurrent ?? 0) === 0 &&
-                        Number(existingBatch.unitCostPrice ?? 0) === item.unitCost &&
-                        !touchedItemIds.has(item.itemId) &&
-                        balancesMapToSave === editableBalances
-
-                    if (isUnchangedZero) continue
-
-                    // Update batch to 0 if previously recorded
-                    const { error: zeroBatchErr } = await supabase
-                        .from('inventory_batches')
-                        .update({
-                            quantity_received: 0,
-                            quantity_current: 0,
-                            unit_cost_price: item.unitCost,
-                            manufacture_date: openingDate,
-                            received_at: openingIso,
-                        })
-                        .eq('id', existingBatch.id)
-
-                    if (zeroBatchErr) throw zeroBatchErr
-
-                    const { error: zeroLedgerErr } = await supabase
-                        .from('stock_ledger_cards')
-                        .update({
-                            quantity_in: 0,
-                            balance_after: 0,
-                            unit_cost: item.unitCost,
-                            total_value: 0,
-                            logged_at: openingIso
-                        })
-                        .eq('batch_id', existingBatch.id)
-                        .eq('transaction_type', 'SALDO_AWAL')
-
-                    if (zeroLedgerErr) throw zeroLedgerErr
-                    savedCount++
-                } else if (touchedItemIds.has(item.itemId) || (balancesMapToSave !== editableBalances && item.quantity > 0) || item.unitCost > 0) {
-                    // Create new batch with 0 balance for unmutated items (validasi sistem mengizinkan penulisan saldo awal bernilai 0)
-                    const batchId = uuidv4()
-                    const sellingPrice = Number(pharmacyItem.sellingPrice || pharmacyItem.selling_price || (item.unitCost * 1.25))
-                    const { error: batchError } = await supabase
-                        .from('inventory_batches')
-                        .insert({
-                            id: batchId,
-                            item_id: item.itemId,
-                            batch_number: `SALDO-AWAL-${pharmacyItem.itemCode || pharmacyItem.id.substring(0, 8)}`,
-                            expiry_date: item.expiryDate || defaultExpiryDate,
-                            manufacture_date: openingDate,
-                            unit_cost_price: item.unitCost,
-                            selling_price: sellingPrice,
-                            quantity_received: 0,
-                            quantity_current: 0,
-                            grn_reference: 'SALDO-AWAL',
-                            supplier_name: 'Saldo Awal Sistem',
-                            received_at: openingIso,
-                            created_at: openingIso
-                        })
-
-                    if (batchError) throw batchError
-
-                    const { error: zeroLedgerInsertErr } = await supabase
-                        .from('stock_ledger_cards')
-                        .insert({
-                            id: uuidv4(),
-                            batch_id: batchId,
-                            item_id: item.itemId,
-                            transaction_type: 'SALDO_AWAL',
-                            reference_id: batchId,
-                            reference_number: 'SALDO-AWAL',
-                            quantity_in: 0,
-                            quantity_out: 0,
-                            balance_after: 0,
-                            unit_cost: item.unitCost,
-                            total_value: 0,
-                            notes: 'Saldo awal persediaan item (0 unit)',
-                            logged_at: openingIso
-                        })
-                    if (zeroLedgerInsertErr) throw zeroLedgerInsertErr
-                    savedCount++
-                }
+                ledgerPayload.push({
+                    id: uuidv4(),
+                    batch_id: batchId,
+                    item_id: item.itemId,
+                    transaction_type: 'SALDO_AWAL',
+                    reference_id: batchId,
+                    reference_number: 'SALDO-AWAL',
+                    quantity_in: item.quantity,
+                    quantity_out: 0,
+                    balance_after: item.quantity,
+                    unit_cost: item.unitCost,
+                    total_value: item.quantity * item.unitCost,
+                    notes: 'Saldo awal persediaan item',
+                    logged_at: openingIso,
+                })
             }
 
-            // ── Integrasi Penuh dengan Laporan Keuangan (opening_balances) ──
-            const totalInventoryValue = Object.entries(balancesMapToSave).reduce((sum, [, val]) => {
-                return sum + ((Number(val?.quantity) || 0) * (Number(val?.unitCost) || 0))
-            }, 0)
+            // Insert dalam chunk per 50 baris untuk keamanan & kecepatan
+            const CHUNK_SIZE = 50
+            for (let i = 0; i < batchesPayload.length; i += CHUNK_SIZE) {
+                const chunk = batchesPayload.slice(i, i + CHUNK_SIZE)
+                const { error: batchError } = await supabase
+                    .from('inventory_batches')
+                    .insert(chunk)
+                if (batchError) throw batchError
+            }
 
-            // Ambil daftar akun persediaan yang valid di COA (1-13%)
-            const { data: validInvCOA } = await supabase
+            try {
+                for (let i = 0; i < ledgerPayload.length; i += CHUNK_SIZE) {
+                    const chunk = ledgerPayload.slice(i, i + CHUNK_SIZE)
+                    const { error: ledgerErr } = await supabase
+                        .from('stock_ledger_cards')
+                        .insert(chunk)
+                    if (ledgerErr) throw ledgerErr
+                }
+            } catch (ledgerInsertError) {
+                // Rollback batch yang baru disisipkan jika insert kartu stok gagal
+                if (insertedBatchIds.length > 0) {
+                    await supabase.from('inventory_batches').delete().in('id', insertedBatchIds)
+                }
+                throw ledgerInsertError
+            }
+
+            const savedCount = entriesToInsert.length
+            const newlySavedValue = entriesToInsert.reduce((sum, it) => sum + (it.quantity * it.unitCost), 0)
+
+            // 4. Integrasi Penuh dengan Laporan Keuangan (opening_balances)
+            // Hitung ulang total saldo awal per akun COA persediaan (1-13%) dari SELURUH batch SALDO-AWAL aktual di DB
+            const { data: allSaldoAwalBatches, error: saFetchErr } = await supabase
+                .from('inventory_batches')
+                .select('item_id, batch_number, grn_reference, quantity_received, unit_cost_price')
+                .or('batch_number.ilike.%SALDO-AWAL%,grn_reference.eq.SALDO-AWAL')
+
+            if (saFetchErr) throw saFetchErr
+
+            const { data: validInvCOA, error: coaErr } = await supabase
                 .from('chart_of_accounts')
                 .select('account_code')
                 .like('account_code', '1-13%')
                 .eq('is_header', false)
 
+            if (coaErr) throw coaErr
+
             const validCodes = new Set((validInvCOA || []).map(c => c.account_code))
             const defaultInvCode = validCodes.has('1-13-001') ? '1-13-001' : (Array.from(validCodes)[0] || '1-13-001')
 
-            // Hitung total saldo awal per akun COA persediaan (inisialisasi 0 untuk sinkronisasi menyeluruh)
             const balanceByAccount = {}
             validCodes.forEach(c => { balanceByAccount[c] = 0 })
 
-            for (const [itemId, val] of Object.entries(balancesMapToSave)) {
-                const qty = Number(val?.quantity) || 0
-                const cost = Number(val?.unitCost) || 0
-                if (qty <= 0 || cost <= 0) continue
-                const pItem = pharmacyItems.find(p => p.id === itemId)
+            let totalInventoryValue = 0
+            for (const b of (allSaldoAwalBatches || [])) {
+                const qty = Number(b.quantity_received) || 0
+                const cost = Number(b.unit_cost_price) || 0
+                const lineVal = qty * cost
+                if (lineVal <= 0) continue
+                totalInventoryValue += lineVal
+
+                const pItem = pharmacyItems.find(p => p.id === b.item_id)
                 let acc = pItem?.coaInventoryCode
                 if (!acc || !validCodes.has(acc)) {
                     if (pItem?.category === 'GENERIK' || pItem?.category === 'OBAT_GENERIK') {
@@ -521,29 +478,32 @@ export default function InventoryItemOpeningBalancePage() {
                         acc = validCodes.has('1-13-003') ? '1-13-003' : defaultInvCode
                     } else if (pItem?.category === 'RUMAH_TANGGA') {
                         acc = validCodes.has('1-13-004') ? '1-13-004' : defaultInvCode
+                    } else if (pItem?.category === 'VAKSIN') {
+                        acc = validCodes.has('1-13-005') ? '1-13-005' : defaultInvCode
                     } else {
                         acc = defaultInvCode
                     }
                 }
-                balanceByAccount[acc] = (balanceByAccount[acc] || 0) + (qty * cost)
+                balanceByAccount[acc] = (balanceByAccount[acc] || 0) + lineVal
             }
 
-            const fiscalYear = currentYear
             const branchId = activeBranchId || branches?.[0]?.id || 'f265df27-e277-4775-8b1d-5f28e585599a'
 
-            // Sinkronkan setiap akun persediaan ke opening_balances via upsert
-            for (const [accCode, totalVal] of Object.entries(balanceByAccount)) {
+            // Sinkronkan setiap akun persediaan ke tabel opening_balances via upsert
+            const openingBalanceRows = Object.entries(balanceByAccount).map(([accCode, totalVal]) => ({
+                branch_id: branchId,
+                account_code: accCode,
+                fiscal_year: targetYear,
+                opening_date: openingDate,
+                opening_balance: totalVal,
+                description: 'Saldo awal persediaan farmasi (Otomatis dari Saldo Awal Item)',
+                updated_at: new Date().toISOString()
+            }))
+
+            if (openingBalanceRows.length > 0) {
                 const { error: obErr } = await supabase
                     .from('opening_balances')
-                    .upsert({
-                        branch_id: branchId,
-                        account_code: accCode,
-                        fiscal_year: fiscalYear,
-                        opening_date: openingDate,
-                        opening_balance: totalVal,
-                        description: 'Saldo awal persediaan farmasi (Otomatis dari Saldo Awal Item)',
-                        updated_at: new Date().toISOString()
-                    }, { onConflict: 'account_code,branch_id,fiscal_year' })
+                    .upsert(openingBalanceRows, { onConflict: 'account_code,branch_id,fiscal_year' })
 
                 if (obErr) {
                     console.error('[opening_balances upsert error]:', obErr)
@@ -551,18 +511,41 @@ export default function InventoryItemOpeningBalancePage() {
                 }
             }
 
-            setTouchedItemIds(new Set())
-            toast.success(`Saldo awal item inventory (${savedCount} item diperbarui, total ${fmtIDR(totalInventoryValue)}) berhasil disimpan (per tanggal 1 Januari ${currentYear}) dan terintegrasi dengan laporan keuangan.`)
+            // 5. Catat di audit_logs & sinkronkan seluruh state aplikasi
+            if (logActivity) {
+                logActivity(
+                    'SAVE_INVENTORY_OPENING_BALANCE',
+                    'INVENTORY',
+                    `Menyimpan ${savedCount} item saldo awal baru (nilai baru ${fmtIDR(newlySavedValue)}, total persediaan ${fmtIDR(totalInventoryValue)}) untuk tahun fiskal ${targetYear}.`
+                )
+            }
 
-            // Sinkronkan seluruh data in-memory di useStore
+            setTouchedItemIds(new Set())
+
+            // Sinkronkan seluruh data in-memory di useStore agar halaman lain langsung ter-update
             if (refreshAll) {
                 await refreshAll()
             }
             await loadData()
+
+            const successMsg = `Berhasil menyimpan ${savedCount} item saldo awal baru (nilai tambahan ${fmtIDR(newlySavedValue)}, total saldo awal persediaan ${fmtIDR(totalInventoryValue)} per 1 Januari ${targetYear}).${skippedExistingCount > 0 ? ` ${skippedExistingCount} baris yang sudah memiliki data/transaksi dilewati agar tidak ditimpa.` : ''} Terintegrasi dengan Batch Inventaris, Kartu Stok, dan Laporan Keuangan.`
+
+            toast.success(successMsg, { id: savingToastId, duration: 6000 })
+            setSaveNotice({
+                type: 'success',
+                title: `Berhasil Menyimpan ${savedCount} Item Saldo Awal`,
+                message: successMsg,
+            })
             return true
         } catch (error) {
             console.error('[handleSave] Error:', error)
-            toast.error(`Gagal menyimpan ke database: ${error.message}`)
+            const errMsg = `Gagal menyimpan ke database: ${error.message}`
+            toast.error(errMsg, { id: savingToastId, duration: 6000 })
+            setSaveNotice({
+                type: 'error',
+                title: 'Gagal Menyimpan Saldo Awal',
+                message: errMsg,
+            })
             return false
         } finally {
             setSaving(false)
@@ -655,6 +638,7 @@ export default function InventoryItemOpeningBalancePage() {
                         errs.push(`Baris ${rowNum}: Item '${code || name}' tidak ditemukan di Master Item Inventory.`)
                     }
 
+                    const isProtected = matchedItem ? lockedItemIds.has(matchedItem.id) : false
                     parsed.push({
                         rowNum,
                         code: code || matchedItem?.itemCode || '—',
@@ -663,7 +647,8 @@ export default function InventoryItemOpeningBalancePage() {
                         quantity: qty,
                         unitCost,
                         totalValue: qty * unitCost,
-                        status: matchedItem ? 'valid' : 'invalid'
+                        isProtected,
+                        status: !matchedItem ? 'invalid' : (isProtected ? 'skipped' : 'valid')
                     })
                 })
 
@@ -679,26 +664,35 @@ export default function InventoryItemOpeningBalancePage() {
         e.target.value = ''
     }
 
-    // Execute Import and auto save to DB
+    // Execute Import and auto save to DB (HANYA untuk baris yang belum ada data/transaksi)
     const executeImport = async () => {
-        const validRows = importRows.filter(r => r.matchedItem && r.quantity >= 0)
-        if (validRows.length === 0) {
-            toast.error('Tidak ada baris saldo awal yang valid untuk diimpor.')
+        const importableRows = importRows.filter(r => r.matchedItem && !r.isProtected && !lockedItemIds.has(r.matchedItem.id) && r.quantity > 0)
+        const skippedRowsCount = importRows.filter(r => r.matchedItem && (r.isProtected || lockedItemIds.has(r.matchedItem.id)) && r.quantity > 0).length
+
+        if (importableRows.length === 0) {
+            toast.error(
+                skippedRowsCount > 0
+                    ? `Semua ${skippedRowsCount} item yang diimpor sudah memiliki data/transaksi dan tidak akan ditimpa.`
+                    : 'Tidak ada baris saldo awal baru dengan Qty > 0 yang valid untuk diimpor.'
+            )
             return
         }
 
         setImporting(true)
         try {
+            const defaultExpiryDate = `${Number(fiscalYear) || new Date().getFullYear()}-12-31`
             const updatedMap = { ...editableBalances }
-            validRows.forEach(r => {
+            importableRows.forEach(r => {
                 updatedMap[r.matchedItem.id] = {
+                    ...updatedMap[r.matchedItem.id],
                     quantity: r.quantity,
-                    unitCost: r.unitCost
+                    unitCost: r.unitCost,
+                    expiryDate: updatedMap[r.matchedItem.id]?.expiryDate || defaultExpiryDate,
                 }
             })
             setEditableBalances(updatedMap)
 
-            const success = await saveToDatabase(updatedMap)
+            const success = await saveToDatabase(updatedMap, { skippedFromImport: skippedRowsCount })
             if (success) {
                 setImportModal(false)
                 setImportRows([])
@@ -918,7 +912,8 @@ export default function InventoryItemOpeningBalancePage() {
                         disabled={saving}
                         className="btn-danger-red font-bold text-xs py-2 px-3 flex items-center gap-1.5"
                     >
-                        <Save className="w-4 h-4" /> {saving ? 'Menyimpan...' : 'Simpan Saldo Awal'}
+                        {saving ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+                        {saving ? 'Menyimpan...' : 'Simpan Saldo Awal'}
                     </button>
                     <button
                         type="button"
@@ -932,6 +927,16 @@ export default function InventoryItemOpeningBalancePage() {
                     </button>
                 </div>
             </div>
+
+            {/* Notifikasi Proses & Hasil Penyimpanan */}
+            {saveNotice && (
+                <Alert
+                    type={saveNotice.type}
+                    title={saveNotice.title}
+                    message={saveNotice.message}
+                    onClose={saving ? undefined : () => setSaveNotice(null)}
+                />
+            )}
 
             {/* Main Table */}
             <div className="card font-sans overflow-hidden">
@@ -960,9 +965,11 @@ export default function InventoryItemOpeningBalancePage() {
                                 </tr>
                             ) : (
                                 filteredItems.map(item => {
+                                    const hasExistingOpening = existingOpeningItemIds.has(item.id)
+                                    const hasTransactions = transactedItemIds.has(item.id)
                                     const isLocked = lockedItemIds.has(item.id)
                                     const stateVal = editableBalances[item.id] || { quantity: 0, unitCost: 0 }
-                                    const totalVal = stateVal.quantity * stateVal.unitCost
+                                    const totalVal = (Number(stateVal.quantity) || 0) * (Number(stateVal.unitCost) || 0)
 
                                     return (
                                         <tr key={item.id} className={`transition-colors ${isLocked ? 'bg-slate-50/60' : 'hover:bg-slate-50'}`}>
@@ -978,24 +985,31 @@ export default function InventoryItemOpeningBalancePage() {
                                             </td>
                                             <td className="py-2.5 px-3 text-center text-slate-600 font-medium whitespace-nowrap">{item.baseUnit}</td>
                                             <td className="py-2.5 px-3 text-center whitespace-nowrap">
-                                                {isLocked ? (
+                                                {hasTransactions ? (
                                                     <span
                                                         className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200"
-                                                        title="Saldo awal terkunci karena batch saldo awal item ini sudah mengalami mutasi pengeluaran riil"
+                                                        title="Item ini sudah memiliki transaksi stok/mutasi sehingga saldo awal terkunci dan tidak akan ditimpa."
                                                     >
-                                                        <Lock className="w-3 h-3 text-amber-600" /> Terkunci (Ada Mutasi)
+                                                        <Lock className="w-3 h-3 text-amber-600" /> Terkunci (Ada Transaksi)
                                                     </span>
-                                                ) : (stateVal.quantity > 0 || invBatches.some(ib => ib.itemId === item.id && ib.batchNumber.includes('SALDO-AWAL'))) ? (
+                                                ) : hasExistingOpening ? (
                                                     <span
                                                         className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200"
-                                                        title="Saldo awal telah terisi dan dapat diperbarui sebelum ada mutasi riil."
+                                                        title="Saldo awal sudah tersimpan di database dan dilindungi agar tidak ditimpa saat menyimpan baris baru."
                                                     >
-                                                        <CheckCircle className="w-3 h-3 text-blue-600" /> Terisi Saldo
+                                                        <Lock className="w-3 h-3 text-blue-600" /> Tersimpan (Tidak Ditimpa)
+                                                    </span>
+                                                ) : Number(stateVal.quantity) > 0 ? (
+                                                    <span
+                                                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200"
+                                                        title="Baris baru terisi dan siap disimpan ke database."
+                                                    >
+                                                        <CheckCircle className="w-3 h-3 text-indigo-600" /> Siap Simpan
                                                     </span>
                                                 ) : (
                                                     <span
                                                         className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200"
-                                                        title="Item belum ada mutasi transaksi. Saldo awal dapat diinput bebas dan disimpan ke sistem."
+                                                        title="Item belum memiliki data saldo awal maupun transaksi. Dapat diinput dan disimpan ke sistem."
                                                     >
                                                         <CheckCircle className="w-3 h-3 text-emerald-600" /> Siap Input
                                                     </span>
@@ -1079,11 +1093,11 @@ export default function InventoryItemOpeningBalancePage() {
                         <button
                             type="button"
                             className="btn-primary text-xs px-4 py-2 font-bold flex items-center gap-1.5"
-                            disabled={importing || importRows.filter(r => r.matchedItem && r.quantity >= 0).length === 0}
+                            disabled={importing || importRows.filter(r => r.matchedItem && !r.isProtected && r.quantity > 0).length === 0}
                             onClick={executeImport}
                         >
                             <Upload className="w-3.5 h-3.5" />
-                            {importing ? 'Mengimpor...' : `Impor & Simpan (${importRows.filter(r => r.matchedItem && r.quantity >= 0).length} Item)`}
+                            {importing ? 'Mengimpor...' : `Impor & Simpan (${importRows.filter(r => r.matchedItem && !r.isProtected && r.quantity > 0).length} Item Baru)`}
                         </button>
                     </>
                 }
@@ -1096,10 +1110,10 @@ export default function InventoryItemOpeningBalancePage() {
                             message={importErrs.join(' | ')}
                         />
                     )}
-                    {importErrs.length === 0 && importRows.length > 0 && (
+                    {importRows.length > 0 && (
                         <Alert
-                            type="success"
-                            message={`${importRows.filter(r => r.matchedItem).length} item berhasil dicocokkan dengan Master Inventory dan siap disimpan ke database.`}
+                            type="info"
+                            message={`${importRows.filter(r => r.matchedItem && !r.isProtected && r.quantity > 0).length} item baru siap disimpan ke database. ${importRows.filter(r => r.matchedItem && r.isProtected).length} item yang sudah memiliki data/transaksi akan dilewati agar tidak ditimpa.`}
                         />
                     )}
 
@@ -1118,7 +1132,7 @@ export default function InventoryItemOpeningBalancePage() {
                             </thead>
                             <tbody className="divide-y divide-slate-200 bg-white">
                                 {importRows.map((row, idx) => (
-                                    <tr key={idx} className={row.matchedItem ? 'hover:bg-slate-50' : 'bg-red-50/50'}>
+                                    <tr key={idx} className={!row.matchedItem ? 'bg-red-50/50' : (row.isProtected ? 'bg-amber-50/40' : 'hover:bg-slate-50')}>
                                         <td className="p-2.5 text-slate-400 font-mono text-[10px]">{row.rowNum}</td>
                                         <td className="p-2.5 font-mono font-bold text-primary-700">{row.code}</td>
                                         <td className="p-2.5 font-bold text-slate-800">
@@ -1133,13 +1147,17 @@ export default function InventoryItemOpeningBalancePage() {
                                         <td className="p-2.5 text-right font-sans font-bold">{fmtIDR(row.unitCost)}</td>
                                         <td className="p-2.5 text-right font-sans font-extrabold text-slate-900">{fmtIDR(row.totalValue)}</td>
                                         <td className="p-2.5 text-center whitespace-nowrap">
-                                            {row.matchedItem ? (
-                                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-100 text-emerald-700">
-                                                    <CheckCircle className="w-3 h-3" /> Cocok
-                                                </span>
-                                            ) : (
+                                            {!row.matchedItem ? (
                                                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-red-100 text-red-700">
                                                     <AlertTriangle className="w-3 h-3" /> Tidak Ditemukan
+                                                </span>
+                                            ) : row.isProtected ? (
+                                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-700">
+                                                    <Lock className="w-3 h-3" /> Dilewati (Ada Data)
+                                                </span>
+                                            ) : (
+                                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-100 text-emerald-700">
+                                                    <CheckCircle className="w-3 h-3" /> Siap Simpan
                                                 </span>
                                             )}
                                         </td>
