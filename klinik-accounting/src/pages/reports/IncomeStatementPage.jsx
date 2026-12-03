@@ -292,26 +292,26 @@ export default function IncomeStatementPage() {
       </div>
 
       {/* KPI Cards */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 font-sans">
         <div className="card card-body bg-emerald-600 text-white border-0 shadow-sm">
-          <p className="text-xs text-emerald-100 uppercase tracking-wider font-semibold mb-1">Total Pendapatan Usaha</p>
-          <p className="font-mono font-extrabold text-white text-2xl">{fmtIDR(totalOperatingRevenue)}</p>
-          <p className="text-[11px] text-emerald-100 mt-1 font-medium">DPP Layanan + Farmasi</p>
+          <p className="text-[11px] text-emerald-100 uppercase tracking-wider font-bold mb-1 font-sans">Total Pendapatan Usaha</p>
+          <p className="font-sans font-extrabold tracking-tight text-white text-2xl">{fmtIDR(totalOperatingRevenue)}</p>
+          <p className="text-[11px] text-emerald-100 mt-1 font-medium font-sans">DPP Layanan + Farmasi</p>
         </div>
         <div className="card card-body bg-amber-500 text-white border-0 shadow-sm">
-          <p className="text-xs text-amber-100 uppercase tracking-wider font-semibold mb-1">Laba Kotor (Gross Profit)</p>
-          <p className="font-mono font-extrabold text-white text-2xl">{fmtIDR(grossProfit)}</p>
-          <p className="text-xs text-amber-100 mt-1 font-semibold">Margin: {fmtPct(grossMargin)}</p>
+          <p className="text-[11px] text-amber-100 uppercase tracking-wider font-bold mb-1 font-sans">Laba Kotor (Gross Profit)</p>
+          <p className="font-sans font-extrabold tracking-tight text-white text-2xl">{fmtIDR(grossProfit)}</p>
+          <p className="text-xs text-amber-100 mt-1 font-semibold font-sans">Margin: {fmtPct(grossMargin)}</p>
         </div>
         <div className="card card-body bg-blue-600 text-white border-0 shadow-sm">
-          <p className="text-xs text-blue-100 uppercase tracking-wider font-semibold mb-1">Total Beban Operasional</p>
-          <p className="font-mono font-extrabold text-white text-2xl">{fmtIDR(totalOperatingExpense)}</p>
-          <p className="text-[11px] text-blue-100 mt-1 font-medium">Beban SDM, Jasa Medis, dll.</p>
+          <p className="text-[11px] text-blue-100 uppercase tracking-wider font-bold mb-1 font-sans">Total Beban Operasional</p>
+          <p className="font-sans font-extrabold tracking-tight text-white text-2xl">{fmtIDR(totalOperatingExpense)}</p>
+          <p className="text-[11px] text-blue-100 mt-1 font-medium font-sans">Beban SDM, Jasa Medis, dll.</p>
         </div>
         <div className={`card card-body border-0 shadow-sm text-white ${netProfit >= 0 ? 'bg-purple-600' : 'bg-rose-600'}`}>
-          <p className="text-xs text-purple-100 uppercase tracking-wider font-semibold mb-1">Laba Bersih Sebelum Pajak</p>
-          <p className="font-mono font-extrabold text-white text-2xl">{fmtIDR(netProfit)}</p>
-          <p className="text-xs text-purple-100 mt-1 font-semibold">Margin Bersih: {fmtPct(netMargin)}</p>
+          <p className="text-[11px] text-purple-100 uppercase tracking-wider font-bold mb-1 font-sans">Laba Bersih Sebelum Pajak</p>
+          <p className="font-sans font-extrabold tracking-tight text-white text-2xl">{fmtIDR(netProfit)}</p>
+          <p className="text-xs text-purple-100 mt-1 font-semibold font-sans">Margin Bersih: {fmtPct(netMargin)}</p>
         </div>
       </div>
 

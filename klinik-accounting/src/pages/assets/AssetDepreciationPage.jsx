@@ -371,27 +371,27 @@ export default function AssetDepreciationPage() {
       </div>
 
       {/* Summary Cards with Bright Solid Theme */}
-      <div className="grid grid-cols-4 gap-4">
+      <div className="grid grid-cols-4 gap-4 font-sans">
         <div className="card card-body bg-blue-500 text-white border-0 shadow-sm">
-          <p className="text-xs text-blue-100 uppercase tracking-wider font-semibold mb-1">Total Penyusutan {yearFilter}</p>
-          <p className="font-bold text-2xl font-mono text-white">{fmtIDR(stats.totalThisYear)}</p>
+          <p className="text-[11px] text-blue-100 uppercase tracking-wider font-bold mb-1 font-sans">Total Penyusutan {yearFilter}</p>
+          <p className="font-extrabold text-2xl tracking-tight font-sans text-white">{fmtIDR(stats.totalThisYear)}</p>
         </div>
         <div className="card card-body bg-emerald-500 text-white border-0 shadow-sm">
-          <p className="text-xs text-emerald-100 uppercase tracking-wider font-semibold mb-1">Posted {yearFilter}</p>
-          <p className="font-bold text-3xl font-mono text-white">{stats.postedThisYear}</p>
-          <p className="text-xs text-emerald-100 mt-1">periode</p>
+          <p className="text-[11px] text-emerald-100 uppercase tracking-wider font-bold mb-1 font-sans">Posted {yearFilter}</p>
+          <p className="font-extrabold text-2xl tracking-tight font-sans text-white">{stats.postedThisYear}</p>
+          <p className="text-xs text-emerald-100 mt-1 font-sans">periode</p>
         </div>
         <div className="card card-body bg-amber-500 text-white border-0 shadow-sm">
-          <p className="text-xs text-amber-100 uppercase tracking-wider font-semibold mb-1">Draft {yearFilter}</p>
-          <p className="font-bold text-3xl font-mono text-white">{stats.draftThisYear}</p>
-          <p className="text-xs text-amber-100 mt-1">periode</p>
+          <p className="text-[11px] text-amber-100 uppercase tracking-wider font-bold mb-1 font-sans">Draft {yearFilter}</p>
+          <p className="font-extrabold text-2xl tracking-tight font-sans text-white">{stats.draftThisYear}</p>
+          <p className="text-xs text-amber-100 mt-1 font-sans">periode</p>
         </div>
         <div className="card card-body bg-purple-500 text-white border-0 shadow-sm">
-          <p className="text-xs text-purple-100 uppercase tracking-wider font-semibold mb-1">Aset Aktif</p>
-          <p className="font-bold text-3xl font-mono text-white">
+          <p className="text-[11px] text-purple-100 uppercase tracking-wider font-bold mb-1 font-sans">Aset Aktif</p>
+          <p className="font-extrabold text-2xl tracking-tight font-sans text-white">
             {fixedAssets.filter(a => a.status === 'ACTIVE').length}
           </p>
-          <p className="text-xs text-purple-100 mt-1">unit aset</p>
+          <p className="text-xs text-purple-100 mt-1 font-sans">unit aset</p>
         </div>
       </div>
 

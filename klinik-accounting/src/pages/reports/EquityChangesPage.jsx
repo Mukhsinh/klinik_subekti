@@ -161,26 +161,26 @@ export default function EquityChangesPage() {
             </div>
 
             {/* ── Bright Solid KPI Cards ───────────────────────────── */}
-            <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+            <div className="grid grid-cols-1 md:grid-cols-4 gap-4 font-sans">
                 <div className="card card-body bg-slate-700 text-white border-0 shadow-sm">
-                    <p className="text-xs text-slate-200 uppercase tracking-wider font-semibold mb-1">Ekuitas Awal</p>
-                    <p className="font-mono font-extrabold text-white text-2xl">{fmtIDR(equityData.totalBeginningEquity)}</p>
-                    <p className="text-xs text-slate-300 mt-1">Modal Awal + Laba Ditahan</p>
+                    <p className="text-[11px] text-slate-200 uppercase tracking-wider font-bold mb-1 font-sans">Ekuitas Awal</p>
+                    <p className="font-sans font-extrabold tracking-tight text-white text-2xl">{fmtIDR(equityData.totalBeginningEquity)}</p>
+                    <p className="text-xs text-slate-300 mt-1 font-sans">Modal Awal + Laba Ditahan</p>
                 </div>
                 <div className={`card card-body border-0 shadow-sm text-white ${equityData.netIncome >= 0 ? 'bg-emerald-500' : 'bg-rose-500'}`}>
-                    <p className="text-xs text-emerald-100 uppercase tracking-wider font-semibold mb-1">Laba Bersih Periode</p>
-                    <p className="font-mono font-extrabold text-white text-2xl">{fmtIDR(equityData.netIncome)}</p>
-                    <p className="text-xs text-emerald-100 mt-1">Artikulasi Laba Rugi Realtime</p>
+                    <p className="text-[11px] text-emerald-100 uppercase tracking-wider font-bold mb-1 font-sans">Laba Bersih Periode</p>
+                    <p className="font-sans font-extrabold tracking-tight text-white text-2xl">{fmtIDR(equityData.netIncome)}</p>
+                    <p className="text-xs text-emerald-100 mt-1 font-sans">Artikulasi Laba Rugi Realtime</p>
                 </div>
                 <div className="card card-body bg-amber-500 text-white border-0 shadow-sm">
-                    <p className="text-xs text-amber-100 uppercase tracking-wider font-semibold mb-1">Prive & Mutasi Modal</p>
-                    <p className="font-mono font-extrabold text-white text-2xl">{fmtIDR(equityData.periodCapitalAdditions - equityData.periodPrive)}</p>
-                    <p className="text-xs text-amber-100 mt-1">Setoran: {fmtIDR(equityData.periodCapitalAdditions)} | Prive: {fmtIDR(equityData.periodPrive)}</p>
+                    <p className="text-[11px] text-amber-100 uppercase tracking-wider font-bold mb-1 font-sans">Prive & Mutasi Modal</p>
+                    <p className="font-sans font-extrabold tracking-tight text-white text-2xl">{fmtIDR(equityData.periodCapitalAdditions - equityData.periodPrive)}</p>
+                    <p className="text-xs text-amber-100 mt-1 font-sans">Setoran: {fmtIDR(equityData.periodCapitalAdditions)} | Prive: {fmtIDR(equityData.periodPrive)}</p>
                 </div>
                 <div className="card card-body bg-primary-600 text-white border-0 shadow-sm">
-                    <p className="text-xs text-primary-100 uppercase tracking-wider font-semibold mb-1">Ekuitas Akhir</p>
-                    <p className="font-mono font-extrabold text-white text-2xl">{fmtIDR(equityData.endingEquity)}</p>
-                    <p className="text-xs text-primary-100 mt-1">Sinkron dengan Neraca (Balance Sheet)</p>
+                    <p className="text-[11px] text-primary-100 uppercase tracking-wider font-bold mb-1 font-sans">Ekuitas Akhir</p>
+                    <p className="font-sans font-extrabold tracking-tight text-white text-2xl">{fmtIDR(equityData.endingEquity)}</p>
+                    <p className="text-xs text-primary-100 mt-1 font-sans">Sinkron dengan Neraca (Balance Sheet)</p>
                 </div>
             </div>
 

@@ -11,9 +11,26 @@ export default function LedgerPage() {
   const { coa, journalEntries, journalItems, activeBranchId, openingBalances } = useStore()
   const { appSettings } = useAuth()
 
+  const currentYear = new Date().getFullYear()
   const [selectedCode, setSelectedCode] = useState('')
-  const [dateFrom, setDateFrom] = useState(monthStart())
-  const [dateTo, setDateTo] = useState(monthEnd())
+  const [dateFrom, setDateFrom] = useState(`${currentYear}-01-01`)
+  const [dateTo, setDateTo] = useState(`${currentYear}-12-31`)
+
+  const setPresetYTD = () => {
+    const y = new Date().getFullYear()
+    setDateFrom(`${y}-01-01`)
+    setDateTo(`${y}-12-31`)
+  }
+  const setPresetThisMonth = () => {
+    setDateFrom(monthStart())
+    setDateTo(monthEnd())
+  }
+  const setPresetLastMonth = () => {
+    const now = new Date()
+    const prev = new Date(now.getFullYear(), now.getMonth() - 1, 1)
+    setDateFrom(monthStart(prev))
+    setDateTo(monthEnd(prev))
+  }
 
   const activeCoa = useMemo(() => (coa || []).filter(a => a && a.isActive && !a.isHeader).sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0)), [coa])
   const selectedAccount = useMemo(() => (coa || []).find(a => a && a.accountCode === selectedCode), [coa, selectedCode])
@@ -180,27 +197,58 @@ export default function LedgerPage() {
             <label className="form-label">Sampai Tanggal</label>
             <input type="date" className="form-input" value={dateTo} onChange={e => setDateTo(e.target.value)} />
           </div>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={setPresetYTD}
+              className={`h-9 px-3 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                dateFrom === `${currentYear}-01-01` && dateTo === `${currentYear}-12-31`
+                  ? 'bg-blue-600 text-white shadow-sm'
+                  : 'bg-sky-100 text-sky-800 hover:bg-sky-200'
+              }`}
+            >
+              Tahun Ini (YTD)
+            </button>
+            <button
+              type="button"
+              onClick={setPresetThisMonth}
+              className={`h-9 px-3 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                dateFrom === monthStart() && dateTo === monthEnd()
+                  ? 'bg-blue-600 text-white shadow-sm'
+                  : 'bg-sky-100 text-sky-800 hover:bg-sky-200'
+              }`}
+            >
+              Bulan Ini
+            </button>
+            <button
+              type="button"
+              onClick={setPresetLastMonth}
+              className="h-9 px-3 rounded-lg text-xs font-semibold bg-sky-100 text-sky-800 hover:bg-sky-200 transition-all cursor-pointer"
+            >
+              Bulan Lalu
+            </button>
+          </div>
         </div>
       </div>
 
       {/* Account header card */}
       {selectedAccount && (
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 font-sans">
           <div className="card card-body">
-            <p className="text-xs text-slate-500 mb-1">Kode Akun</p>
-            <p className="font-mono font-bold text-primary-700">{selectedAccount.accountCode}</p>
+            <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">Kode Akun</p>
+            <p className="font-extrabold text-xl tracking-tight text-primary-700 font-sans">{selectedAccount.accountCode}</p>
           </div>
           <div className="card card-body">
-            <p className="text-xs text-slate-500 mb-1">Nama Akun</p>
-            <p className="font-semibold text-slate-800 truncate">{selectedAccount.accountName}</p>
+            <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">Nama Akun</p>
+            <p className="font-bold text-base text-slate-800 truncate font-sans">{selectedAccount.accountName}</p>
           </div>
           <div className="card card-body">
-            <p className="text-xs text-slate-500 mb-1">Total Mutasi Debit</p>
-            <p className="font-mono font-bold amount-debit">{fmtIDR(totalDebit)}</p>
+            <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">Total Mutasi Debit</p>
+            <p className="font-extrabold text-xl tracking-tight text-blue-700 font-sans">{fmtIDR(totalDebit)}</p>
           </div>
           <div className="card card-body">
-            <p className="text-xs text-slate-500 mb-1">Saldo Akhir Periode</p>
-            <p className={`font-mono font-bold ${endingBalance >= 0 ? 'text-emerald-700' : 'text-red-600'}`}>{fmtIDR(Math.abs(endingBalance))}</p>
+            <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">Saldo Akhir Periode</p>
+            <p className={`font-extrabold text-xl tracking-tight font-sans ${endingBalance >= 0 ? 'text-emerald-700' : 'text-red-600'}`}>{fmtIDR(Math.abs(endingBalance))}</p>
           </div>
         </div>
       )}

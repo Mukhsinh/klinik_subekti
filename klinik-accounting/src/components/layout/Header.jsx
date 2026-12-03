@@ -1,10 +1,10 @@
-import { Menu, Bell, ChevronDown, Building2, LogOut, User, Settings } from 'lucide-react'
+import { Menu, Bell, ChevronDown, Building2, LogOut, User, Settings, PanelLeftClose, PanelLeftOpen } from 'lucide-react'
 import { useStore } from '../../store/useStore'
 import { useAuth, ROLE_LABELS, ROLE_COLORS } from '../../store/useAuth'
 import { useState, useRef, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 
-export default function Header({ onMenuClick, sidebarCollapsed }) {
+export default function Header({ onDesktopToggle, onMobileMenuClick, sidebarCollapsed }) {
   const { branches, activeBranchId, setActiveBranch } = useStore()
   const { currentUser, logout } = useAuth()
   const navigate = useNavigate()
@@ -29,12 +29,28 @@ export default function Header({ onMenuClick, sidebarCollapsed }) {
     navigate('/login')
   }
 
-  const leftPos = sidebarCollapsed ? 'left-0' : 'left-64'
+  const leftPos = sidebarCollapsed ? 'left-0 lg:left-[72px]' : 'left-0 lg:left-64'
 
   return (
-    <header className={`fixed top-0 right-0 ${leftPos} h-16 bg-white border-b border-slate-200 flex items-center px-5 gap-4 z-20 transition-all duration-300`}>
-      <button onClick={onMenuClick} className="btn-ghost p-2 -ml-1 flex-shrink-0">
+    <header className={`fixed top-0 right-0 ${leftPos} h-16 bg-white border-b border-slate-200 flex items-center px-4 sm:px-5 gap-3 sm:gap-4 z-20 transition-all duration-300 ease-in-out`}>
+      {/* Mobile drawer menu button */}
+      <button
+        type="button"
+        onClick={onMobileMenuClick}
+        title="Buka Menu Navigasi"
+        className="lg:hidden inline-flex items-center justify-center w-9 h-9 rounded-lg text-slate-600 hover:text-primary-700 hover:bg-primary-50 transition-colors flex-shrink-0 cursor-pointer"
+      >
         <Menu className="w-5 h-5" />
+      </button>
+
+      {/* Desktop sidebar collapse/expand toggle button */}
+      <button
+        type="button"
+        onClick={onDesktopToggle}
+        title={sidebarCollapsed ? 'Tampilkan Sidebar Penuh' : 'Sembunyikan Teks Sidebar (Mode Ikon)'}
+        className="hidden lg:inline-flex items-center justify-center w-9 h-9 rounded-lg text-slate-600 hover:text-primary-700 hover:bg-primary-50 transition-colors flex-shrink-0 cursor-pointer"
+      >
+        {sidebarCollapsed ? <PanelLeftOpen className="w-5 h-5 text-primary-600" /> : <PanelLeftClose className="w-5 h-5" />}
       </button>
 
       <div className="flex items-center gap-2">

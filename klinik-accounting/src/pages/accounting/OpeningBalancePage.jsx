@@ -265,24 +265,24 @@ export default function OpeningBalancePage() {
       )}
 
       {/* Summary Cards with Bright Solid Theme */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 font-sans">
         <div className="card card-body bg-emerald-500 text-white border-0 shadow-sm">
-          <p className="text-xs text-emerald-100 font-semibold uppercase tracking-wider mb-1">Total Debit</p>
-          <p className="font-extrabold text-3xl font-mono text-white">
+          <p className="text-[11px] text-emerald-100 font-bold uppercase tracking-wider mb-1 font-sans">Total Debit</p>
+          <p className="font-extrabold text-2xl tracking-tight font-sans text-white">
             {fmtIDR(totals.totalDebit)}
           </p>
         </div>
         <div className="card card-body bg-blue-500 text-white border-0 shadow-sm">
-          <p className="text-xs text-blue-100 font-semibold uppercase tracking-wider mb-1">Total Kredit</p>
-          <p className="font-extrabold text-3xl font-mono text-white">
+          <p className="text-[11px] text-blue-100 font-bold uppercase tracking-wider mb-1 font-sans">Total Kredit</p>
+          <p className="font-extrabold text-2xl tracking-tight font-sans text-white">
             {fmtIDR(totals.totalCredit)}
           </p>
         </div>
         <div className={`card card-body text-white border-0 shadow-sm ${Math.abs(totals.difference) < 0.01 ? 'bg-purple-500' : 'bg-amber-500'}`}>
-          <p className="text-xs text-purple-100 font-semibold uppercase tracking-wider mb-1">
+          <p className="text-[11px] text-purple-100 font-bold uppercase tracking-wider mb-1 font-sans">
             Selisih {Math.abs(totals.difference) < 0.01 ? '(Balance ✓)' : '(Unbalanced)'}
           </p>
-          <p className="font-extrabold text-3xl font-mono text-white">
+          <p className="font-extrabold text-2xl tracking-tight font-sans text-white">
             {fmtIDR(Math.abs(totals.difference))}
           </p>
         </div>

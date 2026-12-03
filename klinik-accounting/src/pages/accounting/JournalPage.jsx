@@ -25,6 +25,17 @@ const ENTRY_TYPES = [
   { value: 'REVERSAL', label: 'Jurnal Pembalik' },
 ]
 const ENTRY_TYPE_LABEL = Object.fromEntries(ENTRY_TYPES.map(t => [t.value, t.label]))
+const ENTRY_TYPE_BADGE = {
+  MANUAL: 'bg-sky-600 text-white',
+  BILLING: 'bg-blue-600 text-white',
+  EXPENSE: 'bg-amber-500 text-white',
+  GRN: 'bg-emerald-600 text-white',
+  STOCK_OUTFLOW: 'bg-teal-600 text-white',
+  OUTFLOW: 'bg-teal-600 text-white',
+  ADJUSTMENT: 'bg-indigo-600 text-white',
+  CLOSING: 'bg-purple-600 text-white',
+  REVERSAL: 'bg-rose-500 text-white',
+}
 
 function JournalForm({ initial, onSave, onClose }) {
   const { coa, branches, activeBranchId, generateEntryNumber } = useStore()
@@ -179,21 +190,57 @@ export default function JournalPage() {
   const { logActivity, appSettings } = useAuth()
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState('ALL')
+  const [typeFilter, setTypeFilter] = useState('ALL')
   const [dateFrom, setDateFrom] = useState('')
   const [dateTo, setDateTo] = useState('')
   const [modal, setModal] = useState(null)
   const [selected, setSelected] = useState(null)
   const [reverseReason, setReverseReason] = useState('')
 
+  const itemsByEntryId = useMemo(() => {
+    const map = {}
+    ;(journalItems || []).forEach(it => {
+      if (!it?.journalEntryId) return
+      if (!map[it.journalEntryId]) map[it.journalEntryId] = []
+      map[it.journalEntryId].push(it)
+    })
+    return map
+  }, [journalItems])
+
   const filtered = useMemo(() =>
     journalEntries
       .filter(j => activeBranchId ? j.branchId === activeBranchId : true)
       .filter(j => statusFilter === 'ALL' || j.status === statusFilter)
+      .filter(j => {
+        if (typeFilter === 'ALL') return true
+        if (typeFilter === 'HPP_OUTFLOW') {
+          if (j.entryType === 'STOCK_OUTFLOW' || j.entryType === 'OUTFLOW') return true
+          const lines = itemsByEntryId[j.id] || []
+          return lines.some(l => String(l.accountCode || '').startsWith('5-11-') || String(l.accountCode || '').startsWith('1-13-'))
+        }
+        return j.entryType === typeFilter
+      })
       .filter(j => !dateFrom || j.transactionDate >= dateFrom)
       .filter(j => !dateTo || j.transactionDate <= dateTo)
-      .filter(j => !search || j.entryNumber?.toLowerCase().includes(search.toLowerCase()) || j.description?.toLowerCase().includes(search.toLowerCase()))
-      .sort((a, b) => new Date(b.transactionDate) - new Date(a.transactionDate)),
-    [journalEntries, activeBranchId, statusFilter, dateFrom, dateTo, search])
+      .filter(j => {
+        if (!search) return true
+        const q = search.toLowerCase()
+        if (j.entryNumber?.toLowerCase().includes(q) || j.description?.toLowerCase().includes(q)) return true
+        const lines = itemsByEntryId[j.id] || []
+        return lines.some(l =>
+          (l.accountCode || '').toLowerCase().includes(q) ||
+          (l.description || '').toLowerCase().includes(q)
+        )
+      })
+      .sort((a, b) => {
+        const dComp = (b.transactionDate || '').localeCompare(a.transactionDate || '')
+        if (dComp !== 0) return dComp
+        const tA = new Date(a.createdAt || a.created_at || 0).getTime()
+        const tB = new Date(b.createdAt || b.created_at || 0).getTime()
+        if (tA !== tB) return tB - tA
+        return (b.entryNumber || '').localeCompare(a.entryNumber || '')
+      }),
+    [journalEntries, itemsByEntryId, activeBranchId, statusFilter, typeFilter, dateFrom, dateTo, search])
 
   const handleSaveDraft = async (header, items) => {
     await saveJournalDraft(header, items)
@@ -247,7 +294,18 @@ export default function JournalPage() {
       {/* Filters */}
       <div className="card card-body">
         <div className="flex flex-wrap gap-3 items-center">
-          <SearchInput value={search} onChange={setSearch} placeholder="Cari no. jurnal atau keterangan…" className="w-64 font-sans text-sm" />
+          <SearchInput value={search} onChange={setSearch} placeholder="Cari no. jurnal, akun (5-11-001), atau keterangan…" className="w-72 font-sans text-sm" />
+          <select className="form-select w-48 font-sans text-sm text-slate-700" value={typeFilter} onChange={e => setTypeFilter(e.target.value)}>
+            <option value="ALL">Semua Tipe Jurnal</option>
+            <option value="HPP_OUTFLOW">Pengeluaran Obat / HPP & Persediaan</option>
+            <option value="STOCK_OUTFLOW">Pengeluaran Stok</option>
+            <option value="BILLING">Tagihan Kasir</option>
+            <option value="GRN">Penerimaan Barang</option>
+            <option value="EXPENSE">Pengeluaran</option>
+            <option value="ADJUSTMENT">Penyesuaian Stok</option>
+            <option value="MANUAL">Manual</option>
+            <option value="REVERSAL">Jurnal Pembalik</option>
+          </select>
           <select className="form-select w-40 font-sans text-sm text-slate-700" value={statusFilter} onChange={e => setStatusFilter(e.target.value)}>
             <option value="ALL">Semua Status</option>
             <option value="DRAFT">Draft</option>
@@ -280,7 +338,7 @@ export default function JournalPage() {
                   <td className="text-sm font-sans text-slate-700">{fmtDate(j.transactionDate)}</td>
                   <td className="max-w-[200px] truncate text-sm font-sans text-slate-700">{j.description}</td>
                   <td>
-                    <span className="badge badge-gray text-xs font-sans flex items-center gap-1 w-fit">
+                    <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold normal-case tracking-normal shadow-xs w-fit whitespace-nowrap font-sans ${ENTRY_TYPE_BADGE[j.entryType] || 'bg-sky-600 text-white'}`}>
                       {ENTRY_TYPE_LABEL[j.entryType] || j.entryType}
                       {j.entryType !== 'MANUAL' && j.entryType !== 'REVERSAL' && ' 🔒'}
                     </span>

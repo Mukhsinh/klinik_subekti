@@ -131,18 +131,18 @@ export default function VendorManagementPage() {
             </div>
 
             {/* Summary Cards */}
-            <div className="grid grid-cols-3 gap-4">
+            <div className="grid grid-cols-3 gap-4 font-sans">
                 <div className="card card-body bg-blue-500 text-white border-0 shadow-sm">
-                    <p className="text-xs text-blue-100 mb-1 font-semibold uppercase tracking-wider">Total Vendor</p>
-                    <p className="font-extrabold text-3xl font-mono text-white">{(vendors || []).length}</p>
+                    <p className="text-[11px] text-blue-100 mb-1 font-bold uppercase tracking-wider font-sans">Total Vendor</p>
+                    <p className="font-extrabold text-2xl tracking-tight font-sans text-white">{(vendors || []).length}</p>
                 </div>
                 <div className="card card-body bg-emerald-500 text-white border-0 shadow-sm">
-                    <p className="text-xs text-emerald-100 mb-1 font-semibold uppercase tracking-wider">Vendor Aktif</p>
-                    <p className="font-extrabold text-3xl font-mono text-white">{(vendors || []).filter(v => v.isActive !== false).length}</p>
+                    <p className="text-[11px] text-emerald-100 mb-1 font-bold uppercase tracking-wider font-sans">Vendor Aktif</p>
+                    <p className="font-extrabold text-2xl tracking-tight font-sans text-white">{(vendors || []).filter(v => v.isActive !== false).length}</p>
                 </div>
                 <div className="card card-body bg-purple-500 text-white border-0 shadow-sm">
-                    <p className="text-xs text-purple-100 mb-1 font-semibold uppercase tracking-wider">NPWP Terdaftar</p>
-                    <p className="font-extrabold text-3xl font-mono text-white">{(vendors || []).filter(v => v.npwp && v.npwp.trim()).length}</p>
+                    <p className="text-[11px] text-purple-100 mb-1 font-bold uppercase tracking-wider font-sans">NPWP Terdaftar</p>
+                    <p className="font-extrabold text-2xl tracking-tight font-sans text-white">{(vendors || []).filter(v => v.npwp && v.npwp.trim()).length}</p>
                 </div>
             </div>
 

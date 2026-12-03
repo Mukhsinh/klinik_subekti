@@ -43,7 +43,7 @@ export default function LoginPage() {
               </div>
             )}
             <h1 className="text-xl font-bold text-white">{appSettings?.appName || 'Klinik Akuntansi Akapro'}</h1>
-            <p className="text-primary-200 text-sm mt-1">Sistem Akuntansi & Inventory</p>
+            <p className="text-primary-200 text-sm mt-1">Sistem Akuntansi Klinik Terintegrasi</p>
           </div>
 
           {/* Form */}
@@ -89,13 +89,6 @@ export default function LoginPage() {
                 ) : 'Masuk'}
               </button>
             </form>
-
-            <div className="mt-6 p-4 bg-slate-50 rounded-xl text-xs text-slate-500 space-y-1">
-              <p className="font-semibold text-slate-600 mb-2">Akun Demo:</p>
-              <p>👑 <strong>admin</strong> / admin123 → Administrator (akses penuh)</p>
-              <p>💼 <strong>keuangan</strong> / keuangan123 → Staf Keuangan</p>
-              <p>📦 <strong>gudang</strong> / gudang123 → Staf Gudang</p>
-            </div>
           </div>
         </div>
 

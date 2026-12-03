@@ -1,5 +1,5 @@
 import { useState, useMemo, useEffect } from 'react'
-import { Download, Filter, UserCheck, FileText, FileSpreadsheet, Calendar, Search } from 'lucide-react'
+import { Download, Filter, UserCheck, FileText, FileSpreadsheet, Calendar, Search, Info, ChevronDown, ChevronUp } from 'lucide-react'
 import { useStore } from '../../store/useStore'
 import { fmtIDR, fmtDate, fmtPct, todayISO, monthStart, monthEnd, calcPPh21Doctor } from '../../utils/format'
 import { exportPPh21ReportPDF } from '../../utils/exportPDF'
@@ -21,9 +21,10 @@ export default function PPh21Page() {
   const [selectedYear, setSelectedYear] = useState(new Date().getFullYear())
   const [dateFrom, setDateFrom] = useState(monthStart())
   const [dateTo, setDateTo] = useState(monthEnd())
-  const [branchFilter, setBranchFilter] = useState(activeBranchId || 'ALL')
+  const [branchFilter] = useState(activeBranchId || 'ALL')
   const [doctorFilter, setDoctorFilter] = useState('ALL')
   const [searchTerm, setSearchTerm] = useState('')
+  const [showTaxInfo, setShowTaxInfo] = useState(false)
 
   // Live Database States
   const [dbDoctors, setDbDoctors] = useState([])
@@ -258,114 +259,112 @@ export default function PPh21Page() {
             Sesuai Kaidah Perpajakan CoreTax DJP & PER-2/PJ/2024 — Bukan Pegawai Berkesinambungan (DPP 50%)
           </p>
         </div>
-        <div className="flex items-center gap-2">
-          <button className="btn-secondary flex items-center gap-1.5" onClick={handleDownloadReport}>
-            <FileText className="w-4 h-4 text-red-600" />
-            PDF CoreTax
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            className="inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-lg text-xs font-semibold text-white bg-red-600 hover:bg-red-700 shadow-sm transition-all active:scale-95 whitespace-nowrap cursor-pointer"
+            onClick={handleDownloadReport}
+          >
+            <FileText className="w-3.5 h-3.5" />
+            <span>PDF CoreTax</span>
           </button>
-          <button className="btn-success flex items-center gap-1.5" onClick={handleExportExcel}>
-            <FileSpreadsheet className="w-4 h-4" />
-            Excel CoreTax
+          <button
+            type="button"
+            className="inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-lg text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 shadow-sm transition-all active:scale-95 whitespace-nowrap cursor-pointer"
+            onClick={handleExportExcel}
+          >
+            <FileSpreadsheet className="w-3.5 h-3.5" />
+            <span>Excel CoreTax</span>
           </button>
         </div>
       </div>
 
       {/* Filter Section */}
-      <div className="card card-body">
-        <div className="flex items-center justify-between mb-4">
-          <div className="flex items-center gap-2">
-            <Filter className="w-4 h-4 text-primary-600" />
-            <h3 className="font-semibold text-slate-700">Filter Periode, Dokter & Cabang</h3>
-          </div>
-          <span className="text-xs font-semibold text-primary-700 bg-primary-50 px-2.5 py-1 rounded-md border border-primary-200">
-            {pph21Transactions.length} Transaksi Ditemukan
-          </span>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4">
-          {/* Tipe Periode Filter */}
-          <div>
-            <label className="form-label">Tipe Filter Periode</label>
-            <select
-              className="form-select font-medium"
-              value={filterType}
-              onChange={e => setFilterType(e.target.value)}
-            >
-              <option value="ALL">Semua Periode (Semua Transaksi)</option>
-              <option value="MONTHLY">Bulanan</option>
-              <option value="CUSTOM">Rentang Tanggal (Kustom)</option>
-              <option value="YEARLY">Tahunan</option>
-            </select>
-          </div>
+      <div className="card card-body py-3.5">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <select
+            className="form-select h-9 py-1.5 text-xs font-medium w-full sm:w-56"
+            value={filterType}
+            onChange={e => setFilterType(e.target.value)}
+            aria-label="Tipe Filter Periode"
+          >
+            <option value="ALL">Semua Periode (Semua Transaksi)</option>
+            <option value="MONTHLY">Bulanan</option>
+            <option value="CUSTOM">Rentang Tanggal (Kustom)</option>
+            <option value="YEARLY">Tahunan</option>
+          </select>
 
           {filterType === 'MONTHLY' && (
             <>
-              <div>
-                <label className="form-label">Bulan Pajak</label>
-                <select className="form-select" value={selectedMonth} onChange={e => setSelectedMonth(Number(e.target.value))}>
-                  {MONTHS.map((m, idx) => <option key={idx} value={idx + 1}>{m}</option>)}
-                </select>
-              </div>
-              <div>
-                <label className="form-label">Tahun Pajak</label>
-                <input type="number" className="form-input" value={selectedYear} onChange={e => setSelectedYear(Number(e.target.value))} />
-              </div>
+              <select
+                className="form-select h-9 py-1.5 text-xs font-medium w-36"
+                value={selectedMonth}
+                onChange={e => setSelectedMonth(Number(e.target.value))}
+                aria-label="Bulan Pajak"
+              >
+                {MONTHS.map((m, idx) => <option key={idx} value={idx + 1}>{m}</option>)}
+              </select>
+              <input
+                type="number"
+                className="form-input h-9 py-1.5 text-xs font-medium w-24"
+                value={selectedYear}
+                onChange={e => setSelectedYear(Number(e.target.value))}
+                aria-label="Tahun Pajak"
+              />
             </>
           )}
 
           {filterType === 'CUSTOM' && (
             <>
-              <div>
-                <label className="form-label">Dari Tanggal</label>
-                <input type="date" className="form-input" value={dateFrom} onChange={e => setDateFrom(e.target.value)} />
-              </div>
-              <div>
-                <label className="form-label">Sampai Tanggal</label>
-                <input type="date" className="form-input" value={dateTo} onChange={e => setDateTo(e.target.value)} />
-              </div>
+              <input
+                type="date"
+                className="form-input h-9 py-1.5 text-xs font-medium w-36"
+                value={dateFrom}
+                onChange={e => setDateFrom(e.target.value)}
+                aria-label="Dari Tanggal"
+              />
+              <span className="text-xs text-slate-400">s/d</span>
+              <input
+                type="date"
+                className="form-input h-9 py-1.5 text-xs font-medium w-36"
+                value={dateTo}
+                onChange={e => setDateTo(e.target.value)}
+                aria-label="Sampai Tanggal"
+              />
             </>
           )}
 
           {filterType === 'YEARLY' && (
-            <div>
-              <label className="form-label">Tahun Pajak</label>
-              <input type="number" className="form-input" value={selectedYear} onChange={e => setSelectedYear(Number(e.target.value))} />
-            </div>
+            <input
+              type="number"
+              className="form-input h-9 py-1.5 text-xs font-medium w-28"
+              value={selectedYear}
+              onChange={e => setSelectedYear(Number(e.target.value))}
+              aria-label="Tahun Pajak"
+            />
           )}
 
-          {/* Filter Dokter */}
-          <div>
-            <label className="form-label">Dokter Penerima Penghasilan</label>
-            <select className="form-select font-medium" value={doctorFilter} onChange={e => setDoctorFilter(e.target.value)}>
-              <option value="ALL">Semua Dokter</option>
-              {doctorOptions.map(d => (
-                <option key={d.id} value={d.id}>{d.name}</option>
-              ))}
-            </select>
-          </div>
+          <select
+            className="form-select h-9 py-1.5 text-xs font-medium w-full sm:w-52"
+            value={doctorFilter}
+            onChange={e => setDoctorFilter(e.target.value)}
+            aria-label="Dokter"
+          >
+            <option value="ALL">Semua Dokter</option>
+            {doctorOptions.map(d => (
+              <option key={d.id} value={d.id}>{d.name}</option>
+            ))}
+          </select>
 
-          {/* Filter Cabang */}
-          <div>
-            <label className="form-label">Cabang Klinik</label>
-            <select className="form-select" value={branchFilter} onChange={e => setBranchFilter(e.target.value)}>
-              <option value="ALL">Semua Cabang</option>
-              {branches.map(b => <option key={b.id} value={b.id}>{b.entityName}</option>)}
-            </select>
-          </div>
-
-          {/* Search Box */}
-          <div className={filterType === 'ALL' ? 'md:col-span-2' : ''}>
-            <label className="form-label">Cari No. Billing / Pasien</label>
-            <div className="relative">
-              <Search className="w-4 h-4 absolute left-3 top-3 text-slate-400" />
-              <input
-                type="text"
-                className="form-input pl-9"
-                placeholder="Cari billing, dokter, pasien..."
-                value={searchTerm}
-                onChange={e => setSearchTerm(e.target.value)}
-              />
-            </div>
+          <div className="relative flex-1 min-w-[220px]">
+            <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+            <input
+              type="text"
+              className="form-input h-9 py-1.5 pl-9 text-xs"
+              placeholder="Cari billing, dokter, pasien..."
+              value={searchTerm}
+              onChange={e => setSearchTerm(e.target.value)}
+            />
           </div>
         </div>
       </div>
@@ -397,15 +396,31 @@ export default function PPh21Page() {
         </div>
       </div>
 
-      {/* Ketentuan Perpajakan CoreTax */}
-      <div className="card card-body bg-blue-50 border-blue-200 border text-sm text-blue-900">
-        <p className="font-semibold mb-1">Kaidah Perpajakan PPh 21 Tenaga Ahli Dokter (CoreTax DJP & PER-2/PJ/2024):</p>
-        <ul className="list-disc list-inside space-y-1 text-xs">
-          <li><strong>Kode Objek Pajak:</strong> <code>21-100-07</code> (Imbalan Kepada Tenaga Ahli / Dokter yang Melakukan Pekerjaan Bebas).</li>
-          <li><strong>Dasar Pengenaan Pajak (DPP):</strong> Dihitung sebesar <strong>50%</strong> dari penghasilan bruto jasa medis dokter (pemeriksaan dan tindakan), <em>tidak termasuk</em> penjualan obat farmasi maupun pemeriksaan laboratorium.</li>
-          <li><strong>Tarif Pajak:</strong> Tarif Progresif Pasal 17 UU HPP (5% s/d Rp 60jt, 15% Rp 60-250jt, 25% Rp 250-500jt, 30% diatas Rp 500jt).</li>
-          <li><strong>Integrasi Otomatis Kasir:</strong> Terintegrasi langsung dengan menu Billing Kasir dan posting otomatis ke jurnal akuntansi klinik (Beban Jasa Medis, Utang PPh 21, dan Utang Jasa Medis Bersih).</li>
-        </ul>
+      {/* Ketentuan Perpajakan CoreTax — Collapsible (Minimized by default) */}
+      <div className="rounded-xl bg-blue-50 border border-blue-200 text-sm text-blue-900 overflow-hidden shadow-xs">
+        <button
+          type="button"
+          onClick={() => setShowTaxInfo(prev => !prev)}
+          className="w-full px-4 py-2.5 flex items-center justify-between gap-2 text-left hover:bg-blue-100/60 transition-colors cursor-pointer"
+        >
+          <span className="flex items-center gap-2 font-semibold text-xs text-blue-900">
+            <Info className="w-4 h-4 text-blue-600 shrink-0" />
+            <span>Kaidah Perpajakan PPh 21 Tenaga Ahli Dokter (CoreTax DJP &amp; PER-2/PJ/2024)</span>
+          </span>
+          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-700 shrink-0">
+            {showTaxInfo ? <>Sembunyikan <ChevronUp className="w-3.5 h-3.5" /></> : <>Lihat Kaidah <ChevronDown className="w-3.5 h-3.5" /></>}
+          </span>
+        </button>
+        {showTaxInfo && (
+          <div className="px-4 pb-3.5 pt-1 border-t border-blue-200/70">
+            <ul className="list-disc list-inside space-y-1 text-xs">
+              <li><strong>Kode Objek Pajak:</strong> <code>21-100-07</code> (Imbalan Kepada Tenaga Ahli / Dokter yang Melakukan Pekerjaan Bebas).</li>
+              <li><strong>Dasar Pengenaan Pajak (DPP):</strong> Dihitung sebesar <strong>50%</strong> dari penghasilan bruto jasa medis dokter (pemeriksaan dan tindakan), <em>tidak termasuk</em> penjualan obat farmasi maupun pemeriksaan laboratorium.</li>
+              <li><strong>Tarif Pajak:</strong> Tarif Progresif Pasal 17 UU HPP (5% s/d Rp 60jt, 15% Rp 60-250jt, 25% Rp 250-500jt, 30% diatas Rp 500jt).</li>
+              <li><strong>Integrasi Otomatis Kasir:</strong> Terintegrasi langsung dengan menu Billing Kasir dan posting otomatis ke jurnal akuntansi klinik (Beban Jasa Medis, Utang PPh 21, dan Utang Jasa Medis Bersih).</li>
+            </ul>
+          </div>
+        )}
       </div>
 
       {/* Detail Transaksi PPh 21 Table */}

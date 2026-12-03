@@ -315,20 +315,20 @@ export default function AssetCardPage() {
       </div>
 
       {/* Stats with Bright Solid Theme */}
-      <div className="grid grid-cols-4 gap-4">
+      <div className="grid grid-cols-4 gap-4 font-sans">
         <div className="card card-body bg-blue-500 text-white border-0 shadow-sm">
-          <p className="text-xs text-blue-100 uppercase tracking-wider font-semibold mb-1">Total Aset Aktif</p>
-          <p className="font-bold text-3xl font-mono text-white">
+          <p className="text-[11px] text-blue-100 uppercase tracking-wider font-bold mb-1 font-sans">Total Aset Aktif</p>
+          <p className="font-extrabold text-2xl tracking-tight font-sans text-white">
             {fixedAssets.filter(a => a.status === 'ACTIVE').length}
           </p>
         </div>
         <div className="card card-body bg-purple-500 text-white border-0 shadow-sm">
-          <p className="text-xs text-purple-100 uppercase tracking-wider font-semibold mb-1">Lokasi Terdaftar</p>
-          <p className="font-bold text-3xl font-mono text-white">{locations.length}</p>
+          <p className="text-[11px] text-purple-100 uppercase tracking-wider font-bold mb-1 font-sans">Lokasi Terdaftar</p>
+          <p className="font-extrabold text-2xl tracking-tight font-sans text-white">{locations.length}</p>
         </div>
         <div className="card card-body bg-emerald-500 text-white border-0 shadow-sm">
-          <p className="text-xs text-emerald-100 uppercase tracking-wider font-semibold mb-1">Total Penyusutan</p>
-          <p className="font-bold text-xl font-mono text-white">
+          <p className="text-[11px] text-emerald-100 uppercase tracking-wider font-bold mb-1 font-sans">Total Penyusutan</p>
+          <p className="font-extrabold text-2xl tracking-tight font-sans text-white">
             {fmtIDR(assetDepreciations
               .filter(d => d.status === 'POSTED')
               .reduce((sum, d) => sum + d.depreciationAmount, 0)
@@ -336,8 +336,8 @@ export default function AssetCardPage() {
           </p>
         </div>
         <div className="card card-body bg-amber-500 text-white border-0 shadow-sm">
-          <p className="text-xs text-amber-100 uppercase tracking-wider font-semibold mb-1">Total Mutasi</p>
-          <p className="font-bold text-3xl font-mono text-white">{assetMutations.length}</p>
+          <p className="text-[11px] text-amber-100 uppercase tracking-wider font-bold mb-1 font-sans">Total Mutasi</p>
+          <p className="font-extrabold text-2xl tracking-tight font-sans text-white">{assetMutations.length}</p>
         </div>
       </div>
 

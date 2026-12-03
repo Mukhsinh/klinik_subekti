@@ -86,14 +86,29 @@ export default function StockLedgerPage() {
       if (bNum) billingMap.set(bNum, b)
     })
 
+    // Map valid stock_outflow_entries by ID and outflowNumber to filter out orphaned duplicate ledger rows
+    // (e.g. from legacy double-click saves where insertStockLedger ran before insertStockOutflow failed)
+    const validOutflowIds = new Set((stockOutflows || []).map(o => o.id).filter(Boolean))
+    const validOutflowNumbers = new Set(
+      (stockOutflows || []).map(o => o.outflowNumber || o.outflow_number).filter(Boolean)
+    )
+
     // Sesuai prinsip akuntansi & inventori: obat pasien dari farmasi/billing
     // hanya keluar dari stok jika status billing telah PAID (LUNAS).
     // Transaksi BILLING / OUTFLOW pasien yang masih UNPAID tidak boleh mengurangi stok di kartu stok.
     const list = baseLedger.filter(l => {
+      const transType = String(l.transactionType || l.transaction_type || '').toUpperCase()
+      const refId = l.referenceId || l.reference_id
+      const refNo = l.referenceNumber || l.reference_number
+
+      if (transType === 'OUTFLOW' && refNo && validOutflowNumbers.has(refNo) && refId && !validOutflowIds.has(refId)) {
+        return false
+      }
+
       const notes = String(l.notes || '')
       const match = notes.match(/INV\/\d+\/\d+/)
-      const billNo = match ? match[0] : (l.referenceNumber || l.reference_number)
-      const b = billingMap.get(billNo) || billingMap.get(l.referenceId || l.reference_id)
+      const billNo = match ? match[0] : refNo
+      const b = billingMap.get(billNo) || billingMap.get(refId)
       if (b) {
         return b.status === 'PAID'
       }

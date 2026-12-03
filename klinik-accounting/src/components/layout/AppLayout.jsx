@@ -48,9 +48,26 @@ function AccessDenied() {
 }
 
 export default function AppLayout() {
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
+    try {
+      return localStorage.getItem('sidebar_collapsed') === 'true'
+    } catch {
+      return false
+    }
+  })
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const { currentUser, hasAccess } = useAuth()
   const location = useLocation()
+
+  const toggleDesktopSidebar = () => {
+    setSidebarCollapsed(prev => {
+      const next = !prev
+      try {
+        localStorage.setItem('sidebar_collapsed', String(next))
+      } catch {}
+      return next
+    })
+  }
 
   // Redirect to login if not authenticated
   if (!currentUser) {
@@ -63,10 +80,19 @@ export default function AppLayout() {
 
   return (
     <div className="min-h-screen bg-slate-50">
-      <Sidebar collapsed={sidebarCollapsed} />
-      <Header onMenuClick={() => setSidebarCollapsed(s => !s)} sidebarCollapsed={sidebarCollapsed} />
-      <main className={`pt-16 transition-all duration-300 ${sidebarCollapsed ? 'pl-0' : 'pl-64'}`}>
-        <div className="p-6 min-h-[calc(100vh-4rem)]">
+      <Sidebar
+        collapsed={sidebarCollapsed}
+        onToggleCollapse={toggleDesktopSidebar}
+        mobileOpen={mobileMenuOpen}
+        onCloseMobile={() => setMobileMenuOpen(false)}
+      />
+      <Header
+        onDesktopToggle={toggleDesktopSidebar}
+        onMobileMenuClick={() => setMobileMenuOpen(o => !o)}
+        sidebarCollapsed={sidebarCollapsed}
+      />
+      <main className={`pt-16 transition-all duration-300 ease-in-out pl-0 ${sidebarCollapsed ? 'lg:pl-[72px]' : 'lg:pl-64'}`}>
+        <div className="p-4 sm:p-6 min-h-[calc(100vh-4rem)]">
           {isDenied ? <AccessDenied /> : <Outlet />}
         </div>
       </main>

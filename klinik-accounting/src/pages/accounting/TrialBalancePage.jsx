@@ -166,10 +166,10 @@ export default function TrialBalancePage() {
             const typeRows = trialBalance.filter(a => a.accountType === type)
             const total = typeRows.reduce((s, a) => s + (a.naturalBalance === 'DEBIT' ? a.finalDebit : a.finalCredit), 0)
             return (
-              <div key={type} className="card card-body">
-                <p className="text-xs text-slate-400 uppercase mb-1">{accountTypeLabel(type)}</p>
-                <p className="font-mono font-bold text-slate-800">{fmtIDR(total)}</p>
-                <p className="text-xs text-slate-400 mt-0.5">{typeRows.length} akun</p>
+              <div key={type} className="card card-body font-sans">
+                <p className="text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1 font-sans">{accountTypeLabel(type)}</p>
+                <p className="font-extrabold text-xl tracking-tight text-slate-800 font-sans">{fmtIDR(total)}</p>
+                <p className="text-xs text-slate-400 mt-0.5 font-sans">{typeRows.length} akun</p>
               </div>
             )
           })}

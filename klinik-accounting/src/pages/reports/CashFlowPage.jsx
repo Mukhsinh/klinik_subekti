@@ -194,18 +194,18 @@ export default function CashFlowPage() {
       </div>
 
       {/* Summary KPIs with Bright Solid Theme */}
-      <div className="grid grid-cols-3 gap-4">
+      <div className="grid grid-cols-3 gap-4 font-sans">
         <div className={`card card-body border-0 shadow-sm text-white ${operatingCF >= 0 ? 'bg-emerald-500' : 'bg-rose-500'}`}>
-          <p className="text-xs text-white/90 uppercase tracking-wider font-semibold mb-1">Arus Kas Operasi</p>
-          <p className="font-mono font-extrabold text-white text-2xl">{fmtIDR(operatingCF)}</p>
+          <p className="text-[11px] text-white/90 uppercase tracking-wider font-bold mb-1 font-sans">Arus Kas Operasi</p>
+          <p className="font-sans font-extrabold tracking-tight text-white text-2xl">{fmtIDR(operatingCF)}</p>
         </div>
         <div className={`card card-body border-0 shadow-sm text-white ${investingCF >= 0 ? 'bg-blue-500' : 'bg-amber-500'}`}>
-          <p className="text-xs text-white/90 uppercase tracking-wider font-semibold mb-1">Arus Kas Investasi</p>
-          <p className="font-mono font-extrabold text-white text-2xl">{fmtIDR(investingCF)}</p>
+          <p className="text-[11px] text-white/90 uppercase tracking-wider font-bold mb-1 font-sans">Arus Kas Investasi</p>
+          <p className="font-sans font-extrabold tracking-tight text-white text-2xl">{fmtIDR(investingCF)}</p>
         </div>
         <div className={`card card-body border-0 shadow-sm text-white ${netCashFlow >= 0 ? 'bg-purple-500' : 'bg-rose-500'}`}>
-          <p className="text-xs text-white/90 uppercase tracking-wider font-semibold mb-1">Kenaikan / Penurunan Kas Bersih</p>
-          <p className="font-mono font-extrabold text-white text-2xl">{fmtIDR(netCashFlow)}</p>
+          <p className="text-[11px] text-white/90 uppercase tracking-wider font-bold mb-1 font-sans">Kenaikan / Penurunan Kas Bersih</p>
+          <p className="font-sans font-extrabold tracking-tight text-white text-2xl">{fmtIDR(netCashFlow)}</p>
         </div>
       </div>
 

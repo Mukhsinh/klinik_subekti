@@ -203,7 +203,6 @@ export default function TarifLayananPage() {
                         <thead>
                             <tr>
                                 <th>Kode</th>
-                                <th>Kategori</th>
                                 <th>Nama Layanan</th>
                                 <th className="text-right">Tarif</th>
                                 <th>Akun Pendapatan</th>
@@ -214,7 +213,7 @@ export default function TarifLayananPage() {
                         <tbody>
                             {filtered.length === 0 ? (
                                 <tr>
-                                    <td colSpan={7} className="text-center py-16 text-slate-400">
+                                    <td colSpan={6} className="text-center py-16 text-slate-400">
                                         <Tag className="w-8 h-8 mx-auto mb-2 opacity-30" />
                                         {search ? 'Layanan tidak ditemukan' : 'Belum ada tarif layanan — klik Tambah Layanan untuk memulai'}
                                     </td>
@@ -222,11 +221,6 @@ export default function TarifLayananPage() {
                             ) : filtered.map(s => (
                                 <tr key={s.id}>
                                     <td className="font-mono text-xs text-primary-700 font-bold">{s.code}</td>
-                                    <td>
-                                        <span className="badge badge-blue">
-                                            {getCategoryLabel(s.serviceCategory || s.service_category)}
-                                        </span>
-                                    </td>
                                     <td className="text-sm font-bold text-slate-700">{s.name}</td>
                                     <td className="text-right font-mono text-sm font-bold text-slate-800">{fmtIDR(s.price || 0)}</td>
                                     <td className="font-mono text-xs text-slate-600">

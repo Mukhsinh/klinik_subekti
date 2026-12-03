@@ -35,6 +35,13 @@ export const fmtPct = (v) => `${Number(v || 0).toFixed(2)}%`
 // ─── Date Formatting ─────────────────────────────────────────
 export function fmtDate(d) {
   if (!d) return '—'
+  if (typeof d === 'string') {
+    const m = d.trim().match(/^(\d{4})-(\d{2})-(\d{2})$/)
+    if (m) {
+      const localDt = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]))
+      return localDt.toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' })
+    }
+  }
   const dt = typeof d === 'string' ? new Date(d) : d
   return dt.toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' })
 }
@@ -90,7 +97,7 @@ export function entryStatusBadge(s) {
 }
 export function paymentMethodLabel(m) {
   return {
-    TUNAI: 'Tunai / Cash', QRIS: 'QRIS / E-Wallet', TRANSFER: 'Transfer Bank',
+    TUNAI: 'Tunai', QRIS: 'QRIS / E-Wallet', TRANSFER: 'Transfer Bank',
     BPJS: 'BPJS Kesehatan', ASURANSI: 'Asuransi Swasta', MIXED: 'Pembayaran Campuran',
     KAS: 'Kas Kecil Klinik (1-11-001)', KAS_BESAR: 'Kas Besar Klinik (1-11-002)',
     KARTU_KREDIT: 'Kartu Kredit Operasional (2-11-005)',

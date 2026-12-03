@@ -473,7 +473,8 @@ export default function BillingPage() {
     visitDate,
     pharmacyLines,
     status = 'POSTED',
-    cogsTotal = 0
+    cogsTotal = 0,
+    journalEntryId = null
   }) => {
     const validLines = (pharmacyLines || []).filter(l => l.itemId && (parseInt(l.qty) || 0) > 0)
     if (!billingId) return null
@@ -513,7 +514,8 @@ export default function BillingPage() {
         prescription_no: billingNumber,
         billing_id: billingId,
         doctor_name: doctorName || '-',
-        status: status,
+        status: status === 'COMPLETED' ? 'POSTED' : status,
+        ...(journalEntryId ? { journal_entry_id: journalEntryId } : {}),
         updated_at: now
       }
 
@@ -1023,20 +1025,44 @@ export default function BillingPage() {
         payJournalItems.push({ id: uuidv4(), journalEntryId: payJournalId, accountCode: docFeePayableAcc, description: `Hutang Jasa Medis (JP) Net ${docName} — ${freshBillingNumber}`, debit: 0, credit: pph21Calc.netToDoctor })
       }
 
-      // Append consolidated HPP / COGS journal entries
-      Object.entries(hppDebits).forEach(([coaCode, val]) => {
-        payJournalItems.push({ id: uuidv4(), journalEntryId: payJournalId, accountCode: coaCode, description: `HPP Penjualan Obat — ${freshBillingNumber}`, debit: val, credit: 0 })
-      })
-      Object.entries(hppCredits).forEach(([coaCode, val]) => {
-        payJournalItems.push({ id: uuidv4(), journalEntryId: payJournalId, accountCode: coaCode, description: `Persediaan Obat Terjual — ${freshBillingNumber}`, debit: 0, credit: val })
-      })
-
       const tdPay = payJournalItems.reduce((s, i) => s + (i.debit || 0), 0)
       const tcPay = payJournalItems.reduce((s, i) => s + (i.credit || 0), 0)
 
       if (payJournalItems.length > 0 && tdPay > 0) {
         await saveJournalDraft({ id: payJournalId, branchId: effectiveBranchId, entryNumber: payEntryNum, transactionDate: visitDate, description: `Pembayaran Kasir ${patientName} — ${freshBillingNumber}`, entryType: 'BILLING', totalDebit: tdPay, totalCredit: tcPay }, payJournalItems)
         await postJournalEntry(payJournalId, 'System-Billing')
+      }
+
+      // JURNAL 3: HPP & PENGELUARAN OBAT FARMASI (COGS FIFO — Jurnal Otomatis Tersendiri sesuai /coa)
+      let hppJournalId = null
+      const hppJournalItems = []
+      Object.entries(hppDebits).forEach(([coaCode, val]) => {
+        if (val > 0) {
+          hppJournalItems.push({ id: uuidv4(), journalEntryId: 'PENDING', accountCode: coaCode, description: `HPP Penjualan Obat — ${freshBillingNumber}`, debit: val, credit: 0 })
+        }
+      })
+      Object.entries(hppCredits).forEach(([coaCode, val]) => {
+        if (val > 0) {
+          hppJournalItems.push({ id: uuidv4(), journalEntryId: 'PENDING', accountCode: coaCode, description: `Persediaan Obat Terjual — ${freshBillingNumber}`, debit: 0, credit: val })
+        }
+      })
+      const tdHpp = hppJournalItems.reduce((s, i) => s + (i.debit || 0), 0)
+      const tcHpp = hppJournalItems.reduce((s, i) => s + (i.credit || 0), 0)
+      if (hppJournalItems.length > 0 && tdHpp > 0) {
+        hppJournalId = uuidv4()
+        const hppEntryNum = generateEntryNumber('HPP')
+        const finalHppItems = hppJournalItems.map(it => ({ ...it, journalEntryId: hppJournalId }))
+        await saveJournalDraft({
+          id: hppJournalId,
+          branchId: effectiveBranchId,
+          entryNumber: hppEntryNum,
+          transactionDate: visitDate,
+          description: `HPP & Pengeluaran Obat Pasien ${patientName} — ${freshBillingNumber}`,
+          entryType: 'STOCK_OUTFLOW',
+          totalDebit: tdHpp,
+          totalCredit: tcHpp
+        }, finalHppItems)
+        await postJournalEntry(hppJournalId, 'System-Farmasi')
       }
 
       // Record doctor fee and PPh21 to doctor_fee_records
@@ -1073,8 +1099,9 @@ export default function BillingPage() {
           branchId: effectiveBranchId,
           visitDate,
           pharmacyLines,
-          status: 'COMPLETED',
-          cogsTotal: totalMedHpp
+          status: 'POSTED',
+          cogsTotal: totalMedHpp,
+          journalEntryId: hppJournalId
         })
       }
 
@@ -1854,6 +1881,38 @@ export default function BillingPage() {
         })
       }
 
+      // Buat JURNAL OTOMATIS HPP & PENGELUARAN OBAT FARMASI (COGS FIFO — sesuai /coa)
+      let editHppJournalId = null
+      const editHppItems = []
+      Object.entries(hppDebits).forEach(([coaCode, val]) => {
+        if (val > 0) {
+          editHppItems.push({ id: uuidv4(), journalEntryId: 'PENDING', accountCode: coaCode, description: `HPP Penjualan Obat — ${editingBilling.billingNumber}`, debit: val, credit: 0 })
+        }
+      })
+      Object.entries(hppCredits).forEach(([coaCode, val]) => {
+        if (val > 0) {
+          editHppItems.push({ id: uuidv4(), journalEntryId: 'PENDING', accountCode: coaCode, description: `Persediaan Obat Terjual — ${editingBilling.billingNumber}`, debit: 0, credit: val })
+        }
+      })
+      const tdEditHpp = editHppItems.reduce((s, i) => s + (i.debit || 0), 0)
+      const tcEditHpp = editHppItems.reduce((s, i) => s + (i.credit || 0), 0)
+      if (editHppItems.length > 0 && tdEditHpp > 0) {
+        editHppJournalId = uuidv4()
+        const editHppEntryNum = generateEntryNumber('HPP')
+        const finalEditHppItems = editHppItems.map(it => ({ ...it, journalEntryId: editHppJournalId }))
+        await saveJournalDraft({
+          id: editHppJournalId,
+          branchId: effectiveBranchId,
+          entryNumber: editHppEntryNum,
+          transactionDate: visitDate,
+          description: `HPP & Pengeluaran Obat Pasien ${patientName} — ${editingBilling.billingNumber}`,
+          entryType: 'STOCK_OUTFLOW',
+          totalDebit: tdEditHpp,
+          totalCredit: tcEditHpp
+        }, finalEditHppItems)
+        await postJournalEntry(editHppJournalId, 'System-Farmasi')
+      }
+
       // Integrasikan / perbarui pengeluaran obat pasien di modul Farmasi (/stock-outflow)
       if (pharmacyLines.some(l => l.itemId && (parseInt(l.qty) || 0) > 0)) {
         const totalMedHpp = Object.values(hppDebits).reduce((a, b) => a + b, 0)
@@ -1866,7 +1925,8 @@ export default function BillingPage() {
           visitDate,
           pharmacyLines,
           status: 'POSTED',
-          cogsTotal: totalMedHpp
+          cogsTotal: totalMedHpp,
+          journalEntryId: editHppJournalId
         })
       } else if (outflowIds.length > 0) {
         await supabase
@@ -1950,14 +2010,6 @@ export default function BillingPage() {
           description: `Hutang Jasa Medis (JP) Net ${docName} — ${editingBilling.billingNumber}`, debit: 0, credit: pph21Calc.netToDoctor
         })
       }
-
-      // HPP & Persediaan Obat
-      Object.entries(hppDebits).forEach(([coaCode, val]) => {
-        paymentJournalItems.push({ id: uuidv4(), journalEntryId: paymentJournalId, accountCode: coaCode, description: `HPP Penjualan Obat — ${editingBilling.billingNumber}`, debit: val, credit: 0 })
-      })
-      Object.entries(hppCredits).forEach(([coaCode, val]) => {
-        paymentJournalItems.push({ id: uuidv4(), journalEntryId: paymentJournalId, accountCode: coaCode, description: `Persediaan Obat Terjual — ${editingBilling.billingNumber}`, debit: 0, credit: val })
-      })
 
       const tdPay = paymentJournalItems.reduce((s, i) => s + (i.debit || 0), 0)
       const tcPay = paymentJournalItems.reduce((s, i) => s + (i.credit || 0), 0)
@@ -2151,12 +2203,12 @@ export default function BillingPage() {
               <tr>
                 <th>No. Billing</th><th>Tanggal</th><th>Nama Pasien</th><th>Dokter</th>
                 <th>Metode</th><th className="text-right">Total</th>
-                <th className="text-right">Bagian Pasien</th><th>Status</th><th className="text-center">Aksi</th>
+                <th>Status</th><th className="text-center">Aksi</th>
               </tr>
             </thead>
             <tbody>
               {filtered.length === 0 ? (
-                <tr><td colSpan={9} className="text-center py-12 text-slate-400">Belum ada transaksi billing</td></tr>
+                <tr><td colSpan={8} className="text-center py-12 text-slate-400">Belum ada transaksi billing</td></tr>
               ) : filtered.map(rawB => {
                 const b = getEffectiveBilling(rawB)
                 const isCancelled = (b.status || '').toUpperCase() === 'CANCELLED'
@@ -2174,9 +2226,8 @@ export default function BillingPage() {
                     )}
                   </td>
                   <td className="text-sm text-slate-500">{b.doctorName || '—'}</td>
-                  <td><span className="badge badge-blue">{paymentMethodLabel(b.paymentMethod)}</span></td>
+                  <td><span className="badge badge-blue">{b.paymentMethod === 'TUNAI' ? 'TUNAI' : paymentMethodLabel(b.paymentMethod)}</span></td>
                   <td className="text-right font-mono text-sm font-bold">{fmtIDR(b.grandTotal)}</td>
-                  <td className="text-right font-mono text-sm">{fmtIDR(b.patientPortion)}</td>
                   <td>
                     {isCancelled ? (
                       <Badge label="Batal Periksa" variant="red" />
@@ -3021,7 +3072,7 @@ export default function BillingPage() {
             </div>
             <div className="rounded-xl bg-slate-50 border border-slate-200 p-3">
               <p className="text-xs text-slate-600 font-medium">Estimasi Jasa &amp; Farmasi Dibatalkan</p>
-              <p className="text-xl font-extrabold text-slate-800 font-mono mt-0.5">
+              <p className="text-xl font-extrabold text-slate-800 tracking-tight font-sans mt-0.5">
                 {fmtIDR(filteredCancelledBillings.reduce((s, b) => s + Number(b.grandTotal ?? b.grand_total ?? 0), 0))}
               </p>
             </div>

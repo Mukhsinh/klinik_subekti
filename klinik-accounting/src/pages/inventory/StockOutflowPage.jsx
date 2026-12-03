@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect } from 'react'
+import { useState, useMemo, useEffect, useRef } from 'react'
 import { useStore } from '../../store/useStore'
 import { supabase } from '../../lib/supabase'
 import {
@@ -22,7 +22,7 @@ import {
   deleteBillingItemsByBilling,
   deleteStockOutflowItemByBillingAndItem,
 } from '../../lib/db'
-import { Plus, Eye, Trash2, CheckCircle, Package, TrendingDown, Layers, Pill, Stethoscope, UserCheck, AlertCircle, Pencil, Lock, FileText, FileSpreadsheet, XCircle, Bell, ShieldCheck, Download, Filter } from 'lucide-react'
+import { Plus, Eye, Trash2, CheckCircle, Package, TrendingDown, Layers, Pill, Stethoscope, UserCheck, AlertCircle, Pencil, Lock, FileText, FileSpreadsheet, XCircle, ShieldCheck, Download, Filter } from 'lucide-react'
 import Modal from '../../components/ui/Modal'
 import SearchInput from '../../components/ui/SearchInput'
 import SearchableSelect from '../../components/ui/SearchableSelect'
@@ -65,6 +65,8 @@ export default function StockOutflowPage() {
   const [outflowType, setOutflowType] = useState('INTERNAL_USE')
   const [description, setDescription] = useState('')
   const [items, setItems] = useState([])
+  const [isSaving, setIsSaving] = useState(false)
+  const isSavingRef = useRef(false)
 
   // Form states - Pengeluaran Obat Pasien (Apotek / Farmasi)
   const [selectedBillingId, setSelectedBillingId] = useState('')
@@ -72,6 +74,7 @@ export default function StockOutflowPage() {
   const [patientMedItems, setPatientMedItems] = useState([])
   const [patientMedDate, setPatientMedDate] = useState(todayISO())
   const [isSavingPatientMed, setIsSavingPatientMed] = useState(false)
+  const isSavingPatientMedRef = useRef(false)
   const [editingPatientOutflow, setEditingPatientOutflow] = useState(null)
 
   // Filter states - Laporan Obat Batal Periksa
@@ -589,6 +592,8 @@ export default function StockOutflowPage() {
   }
 
   const handleSavePatientMedicine = async () => {
+    if (isSavingPatientMedRef.current || isSavingPatientMed) return
+
     if (!selectedBilling) {
       toast.error('Silakan pilih data billing pasien terlebih dahulu')
       return
@@ -619,6 +624,7 @@ export default function StockOutflowPage() {
       }
     }
 
+    isSavingPatientMedRef.current = true
     setIsSavingPatientMed(true)
     const isEditing = !!editingPatientOutflow
     const visitDateVal = patientMedDate || selectedBilling.visitDate || selectedBilling.visit_date || todayISO()
@@ -783,6 +789,7 @@ export default function StockOutflowPage() {
       console.error('[handleSavePatientMedicine] Error:', err)
       toast.error(`Gagal menyimpan pengeluaran obat: ${err.message}`)
     } finally {
+      isSavingPatientMedRef.current = false
       setIsSavingPatientMed(false)
     }
   }
@@ -938,6 +945,8 @@ export default function StockOutflowPage() {
 
   // Direct database saving with FEFO physical stock depletion + FIFO accounting valuation
   const handleSave = async () => {
+    if (isSavingRef.current || isSaving) return
+
     if (!description.trim()) {
       toast.error('Deskripsi wajib diisi')
       return
@@ -1007,6 +1016,9 @@ export default function StockOutflowPage() {
     const outflowId = uuidv4()
     const journalId = uuidv4()
 
+    isSavingRef.current = true
+    setIsSaving(true)
+
     try {
       const outflowEntry = {
         id: outflowId,
@@ -1034,8 +1046,96 @@ export default function StockOutflowPage() {
         notes: item.notes || '',
       }))
 
+      // Journal entry creation using dynamic account mapping
+      const OUTFLOW_EXPENSE_MAP = {
+        INTERNAL_USE: getAccountCode('outflow_internal', appSettings, '6-18-001'),
+        SAMPLE: getAccountCode('outflow_sample', appSettings, '6-17-001'),
+        DONATION: getAccountCode('outflow_donation', appSettings, '6-91-002'),
+        WASTE: getAccountCode('outflow_waste', appSettings, '6-18-001'),
+        OTHER: getAccountCode('outflow_other', appSettings, '6-18-006'),
+      }
+      const isPatientMedManual = outflowType === 'PATIENT_MEDICINE'
+      const targetExpenseAccount = OUTFLOW_EXPENSE_MAP[outflowType] || getAccountCode('outflow_internal', appSettings, '6-18-001')
+      const entryNumber = `${isPatientMedManual ? 'HPP' : 'OUT'}/${new Date().getFullYear()}${String(new Date().getMonth() + 1).padStart(2, '0')}/${Math.floor(10000 + Math.random() * 90000)}`
+
+      const debitAccounts = {}
+      const inventoryCredits = {}
+      processedItems.forEach(item => {
+        const pharmacyItem = activePharmacyItems.find(p => p.id === item.itemId)
+        const isBHP = pharmacyItem?.category === 'BHP' || pharmacyItem?.category === 'PEMAKAIAN BHP' || (pharmacyItem?.itemCode || pharmacyItem?.item_code || '').startsWith('BHP-')
+        const isOTC = (pharmacyItem?.category || pharmacyItem?.itemCategory || '').toUpperCase().includes('OTC') || (pharmacyItem?.category || pharmacyItem?.itemCategory || '').toUpperCase().includes('GENERIK') || (pharmacyItem?.category || pharmacyItem?.itemCategory || '').toUpperCase().includes('BEBAS')
+        const defaultInv = isBHP ? getAccountCode('inv_bhp', appSettings, '1-13-003') : (isOTC ? getAccountCode('inv_otc', appSettings, '1-13-002') : getAccountCode('inv_ethical', appSettings, '1-13-001'))
+        const itemInv = pharmacyItem?.coaInventoryCode || pharmacyItem?.coa_inventory_code
+        const invAccCode = (itemInv && !['1-13-001', '1-13-002', '1-13-003'].includes(itemInv)) ? itemInv : defaultInv
+        const itemVal = Number(item.totalCost || 0)
+        if (itemVal > 0) {
+          inventoryCredits[invAccCode] = (inventoryCredits[invAccCode] || 0) + itemVal
+
+          if (isPatientMedManual) {
+            const defaultCogs = isBHP ? getAccountCode('cogs_bhp', appSettings, '5-11-003') : (isOTC ? getAccountCode('cogs_otc', appSettings, '5-11-002') : getAccountCode('cogs_ethical', appSettings, '5-11-001'))
+            const itemCogs = pharmacyItem?.coaCogsCode || pharmacyItem?.coaCOGSCode || pharmacyItem?.coa_cogs_code
+            const cogsAccCode = (itemCogs && !['5-11-001', '5-11-002', '5-11-003'].includes(itemCogs)) ? itemCogs : defaultCogs
+            debitAccounts[cogsAccCode] = (debitAccounts[cogsAccCode] || 0) + itemVal
+          } else {
+            debitAccounts[targetExpenseAccount] = (debitAccounts[targetExpenseAccount] || 0) + itemVal
+          }
+        }
+      })
+
+      const journalItemsList = []
+      Object.entries(debitAccounts).forEach(([accCode, val]) => {
+        if (val > 0) {
+          journalItemsList.push({
+            id: uuidv4(),
+            journalEntryId: journalId,
+            accountCode: accCode,
+            description: isPatientMedManual
+              ? `HPP Penjualan Obat — ${outflowNumber}`
+              : `Beban Pengeluaran Stok ${outflowType} — ${outflowNumber}`,
+            debit: val,
+            credit: 0
+          })
+        }
+      })
+
+      Object.entries(inventoryCredits).forEach(([accCode, val]) => {
+        if (val > 0) {
+          journalItemsList.push({
+            id: uuidv4(),
+            journalEntryId: journalId,
+            accountCode: accCode,
+            description: `Pengurangan Persediaan — ${outflowNumber}`,
+            debit: 0,
+            credit: val
+          })
+        }
+      })
+
+      const journalHeader = {
+        id: journalId,
+        branchId: effectiveBranchId,
+        entryNumber,
+        transactionDate: outflowDate,
+        description: `Pengeluaran Stok ${outflowType} — ${description}`,
+        entryType: 'STOCK_OUTFLOW',
+        status: 'POSTED',
+        totalDebit: totalVal,
+        totalCredit: totalVal,
+        createdBy: 'System',
+        postedBy: 'System',
+        postedAt: now,
+        createdAt: now,
+        updatedAt: now,
+      }
+
+      // Persist parent records FIRST (Strict Foreign Key Dependency Order & prevent orphan ledger rows on conflict)
+      await upsertJournalEntry(journalHeader)
+      await insertJournalItems(journalItemsList)
+      await insertStockOutflow(outflowEntry)
+      await insertStockOutflowItems(outflowItemsList)
+
       // 1. FEFO Physical Stock Depletion
-      // 2. FIFO Stock Ledger Entry Logging
+      // 2. FIFO Stock Ledger Entry Logging (only runs after outflow header succeeds)
       const ledgerEntries = []
 
       for (const item of processedItems) {
@@ -1076,75 +1176,6 @@ export default function StockOutflowPage() {
         await insertStockLedger(ledgerEntries)
       }
 
-      // Journal entry creation using dynamic account mapping
-      const OUTFLOW_EXPENSE_MAP = {
-        INTERNAL_USE: getAccountCode('outflow_internal', appSettings, '6-18-001'),
-        SAMPLE: getAccountCode('outflow_sample', appSettings, '6-17-001'),
-        DONATION: getAccountCode('outflow_donation', appSettings, '6-91-002'),
-        WASTE: getAccountCode('outflow_waste', appSettings, '6-18-001'),
-        OTHER: getAccountCode('outflow_other', appSettings, '6-18-006'),
-      }
-      const targetExpenseAccount = OUTFLOW_EXPENSE_MAP[outflowType] || getAccountCode('outflow_internal', appSettings, '6-18-001')
-      const entryNumber = `OUT/${new Date().getFullYear()}${String(new Date().getMonth() + 1).padStart(2, '0')}/${Math.floor(10000 + Math.random() * 90000)}`
-
-      const inventoryCredits = {}
-      processedItems.forEach(item => {
-        const pharmacyItem = activePharmacyItems.find(p => p.id === item.itemId)
-        const isBHP = pharmacyItem?.category === 'BHP' || pharmacyItem?.category === 'PEMAKAIAN BHP' || (pharmacyItem?.itemCode || pharmacyItem?.item_code || '').startsWith('BHP-')
-        const isOTC = (pharmacyItem?.category || pharmacyItem?.itemCategory || '').toUpperCase().includes('OTC') || (pharmacyItem?.category || pharmacyItem?.itemCategory || '').toUpperCase().includes('GENERIK') || (pharmacyItem?.category || pharmacyItem?.itemCategory || '').toUpperCase().includes('BEBAS')
-        const defaultInv = isBHP ? getAccountCode('inv_bhp', appSettings, '1-13-003') : (isOTC ? getAccountCode('inv_otc', appSettings, '1-13-002') : getAccountCode('inv_ethical', appSettings, '1-13-001'))
-        const itemInv = pharmacyItem?.coaInventoryCode || pharmacyItem?.coa_inventory_code
-        const accCode = (itemInv && !['1-13-001', '1-13-002', '1-13-003'].includes(itemInv)) ? itemInv : defaultInv
-        inventoryCredits[accCode] = (inventoryCredits[accCode] || 0) + (item.totalCost || 0)
-      })
-
-      const journalItemsList = [
-        {
-          id: uuidv4(),
-          journalEntryId: journalId,
-          accountCode: targetExpenseAccount,
-          description: `Beban Pengeluaran Stok ${outflowType} — ${outflowNumber}`,
-          debit: totalVal,
-          credit: 0
-        }
-      ]
-
-      Object.entries(inventoryCredits).forEach(([accCode, val]) => {
-        if (val > 0) {
-          journalItemsList.push({
-            id: uuidv4(),
-            journalEntryId: journalId,
-            accountCode: accCode,
-            description: `Pengurangan Persediaan — ${outflowNumber}`,
-            debit: 0,
-            credit: val
-          })
-        }
-      })
-
-      const journalHeader = {
-        id: journalId,
-        branchId: effectiveBranchId,
-        entryNumber,
-        transactionDate: outflowDate,
-        description: `Pengeluaran Stok ${outflowType} — ${description}`,
-        entryType: 'STOCK_OUTFLOW',
-        status: 'POSTED',
-        totalDebit: totalVal,
-        totalCredit: totalVal,
-        createdBy: 'System',
-        postedBy: 'System',
-        postedAt: now,
-        createdAt: now,
-        updatedAt: now,
-      }
-
-      // Persist directly to Supabase database (Strict Foreign Key Dependency Order)
-      await upsertJournalEntry(journalHeader)
-      await insertJournalItems(journalItemsList)
-      await insertStockOutflow(outflowEntry)
-      await insertStockOutflowItems(outflowItemsList)
-
       toast.success('Pengeluaran stok berhasil disimpan ke database Supabase!')
       setModal(null)
       resetForm()
@@ -1154,6 +1185,9 @@ export default function StockOutflowPage() {
     } catch (err) {
       console.error('[StockOutflow handleSave Error]', err)
       toast.error(err.message || 'Gagal menyimpan pengeluaran stok')
+    } finally {
+      isSavingRef.current = false
+      setIsSaving(false)
     }
   }
 
@@ -1656,102 +1690,55 @@ export default function StockOutflowPage() {
   return (
     <div className="space-y-5">
       {/* Header */}
-      <div className="flex items-start justify-between">
-        <div>
+      <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4">
+        <div className="min-w-0">
           <h1 className="page-title font-sans">Pengeluaran Stok</h1>
           <p className="text-sm text-slate-400 mt-0.5 font-sans">
             Pencatatan pengeluaran stok non-billing dan riwayat dari transaksi kasir
           </p>
         </div>
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           <button
             type="button"
-            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-lg font-semibold text-sm text-primary-700 bg-primary-50 hover:bg-primary-100 border border-primary-200 shadow-sm transition-all font-sans"
+            className="inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-lg text-xs font-semibold text-white bg-sky-600 hover:bg-sky-700 shadow-sm transition-all active:scale-95 whitespace-nowrap cursor-pointer font-sans"
             onClick={openExportReportModal}
             title="Filter & Unduh Laporan Pengeluaran Stok (Excel & PDF)"
           >
-            <Download className="w-4 h-4 text-primary-600" />
+            <Download className="w-3.5 h-3.5" />
             <span>Unduh Laporan</span>
           </button>
           <button
             type="button"
-            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-lg font-semibold text-sm text-red-700 bg-red-50 hover:bg-red-100 border border-red-200 shadow-sm transition-all font-sans"
+            className="inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-lg text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 shadow-sm transition-all active:scale-95 whitespace-nowrap cursor-pointer font-sans"
             onClick={() => setModal('cancelled_med_report')}
             title="Lihat & unduh Laporan Pengeluaran Obat Pasien Dibatalkan (PDF & Excel)"
           >
-            <XCircle className="w-4 h-4 text-red-600" />
+            <XCircle className="w-3.5 h-3.5" />
             <span>Laporan Obat Batal</span>
             {cancelledPatientOutflows.length > 0 && (
-              <span className="ml-0.5 px-1.5 py-0.5 text-[11px] font-bold bg-red-600 text-white rounded-full">
+              <span className="ml-0.5 px-1.5 py-0.25 text-[11px] font-extrabold bg-white text-rose-700 rounded-full leading-tight">
                 {cancelledPatientOutflows.length}
               </span>
             )}
           </button>
           <button
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg font-semibold text-sm text-white shadow-sm transition-all font-sans"
-            style={{ background: 'linear-gradient(135deg, #10B981, #059669)' }}
+            type="button"
+            className="inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-lg text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 shadow-sm transition-all active:scale-95 whitespace-nowrap cursor-pointer font-sans"
             onClick={() => { resetPatientMedForm(); setModal('patient_medicine') }}
           >
-            <Pill className="w-4 h-4" />Pengeluaran Obat Pasien
+            <Pill className="w-3.5 h-3.5" />
+            <span>Pengeluaran Obat Pasien</span>
           </button>
-          <button className="btn-primary font-sans" onClick={() => { resetForm(); setModal('new') }}>
-            <Plus className="w-4 h-4" />Pengeluaran Baru
+          <button
+            type="button"
+            className="inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-lg text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 shadow-sm transition-all active:scale-95 whitespace-nowrap cursor-pointer font-sans"
+            onClick={() => { resetForm(); setModal('new') }}
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>Pengeluaran Baru</span>
           </button>
         </div>
       </div>
-
-      {/* Notifikasi Obat Pasien Dibatalkan dari Kasir (Batal Periksa) */}
-      {cancelledPatientOutflows.length > 0 && (
-        <div className="rounded-xl border border-red-200 bg-red-50/80 p-4 shadow-sm">
-          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-            <div className="flex items-start gap-3">
-              <div className="w-9 h-9 rounded-lg bg-red-600 text-white flex items-center justify-center shrink-0 mt-0.5 shadow-sm">
-                <Bell className="w-4 h-4" />
-              </div>
-              <div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <h3 className="text-sm font-extrabold text-red-900">
-                    Notifikasi: {cancelledPatientOutflows.length} Pengeluaran Obat Pasien Dibatalkan dari Kasir (Batal Periksa)
-                  </h3>
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">
-                    <ShieldCheck className="w-3 h-3" /> Stok Fisik Tetap Utuh (Tidak Keluar)
-                  </span>
-                </div>
-                <p className="text-xs text-red-800 mt-1">
-                  Data resep berikut dibatalkan pasien di kasir dan tetap diarsipkan untuk audit farmasi. Barang dipastikan <strong>tidak terpotong dari persediaan</strong>:
-                  {' '}
-                  {cancelledPatientOutflows.slice(0, 3).map((co, idx) => (
-                    <span key={co.id} className="font-semibold">
-                      {idx > 0 ? ', ' : ''}{co.patientName} ({co.billingNumber})
-                    </span>
-                  ))}
-                  {cancelledPatientOutflows.length > 3 ? ` dan ${cancelledPatientOutflows.length - 3} lainnya.` : '.'}
-                </p>
-              </div>
-            </div>
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
-              <button
-                type="button"
-                className="px-3 py-1.5 text-xs font-bold text-red-700 bg-white hover:bg-red-100 border border-red-300 rounded-lg transition-colors"
-                onClick={() => {
-                  setActiveViewTab('PATIENT_MEDICINE')
-                  setStatusFilter('CANCELLED')
-                }}
-              >
-                Tampilkan di Tabel
-              </button>
-              <button
-                type="button"
-                className="px-3 py-1.5 text-xs font-bold text-white bg-red-600 hover:bg-red-700 rounded-lg flex items-center gap-1.5 shadow-sm transition-colors"
-                onClick={() => setModal('cancelled_med_report')}
-              >
-                <FileText className="w-3.5 h-3.5" />
-                Laporan Obat Batal (PDF / Excel)
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* Modern Compact Score Cards — Vibrant Solid Colors */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
@@ -1787,7 +1774,7 @@ export default function StockOutflowPage() {
           <div className="flex items-center justify-between">
             <div>
               <p className="text-[11px] font-bold uppercase tracking-wider text-purple-100 font-sans">Total Nilai HPP</p>
-              <p className="text-xl font-extrabold text-white tracking-tight font-mono mt-0.5">
+              <p className="text-xl font-extrabold text-white tracking-tight font-sans mt-0.5">
                 {fmtIDR(totalValueOut)}
               </p>
             </div>
@@ -1881,55 +1868,62 @@ export default function StockOutflowPage() {
         {/* Outflows Master Table */}
         {activeViewTab !== 'BILLING' && (
           <>
-            <div className="card-body border-b border-slate-100">
-              <div className="flex flex-wrap gap-3 items-center">
-                <SearchInput
-                  value={search}
-                  onChange={setSearch}
-                  placeholder="Cari no. pengeluaran, nama pasien, dokter, atau resep..."
-                  className="w-80"
-                />
-                <select
-                  className="form-select w-48"
-                  value={statusFilter}
-                  onChange={e => setStatusFilter(e.target.value)}
-                >
-                  <option value="ALL">Semua Status</option>
-                  <option value="LUNAS">Lunas (Obat Pasien)</option>
-                  <option value="BELUM_LUNAS">Belum Lunas (Obat Pasien)</option>
-                  <option value="POSTED">Posted</option>
-                  <option value="DRAFT">Draft</option>
-                  <option value="CANCELLED">Dibatalkan (Batal Periksa)</option>
-                </select>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <button
-                    type="button"
-                    className="btn-secondary text-xs py-1.5 px-2.5 flex items-center gap-1 border-slate-300 text-slate-700 hover:bg-slate-100"
-                    onClick={openExportReportModal}
-                    title="Atur filter periode, tipe, dan status sebelum mengunduh laporan"
+            <div className="card-body border-b border-slate-100 py-3.5">
+              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-2.5 flex-1">
+                  <SearchInput
+                    value={search}
+                    onChange={setSearch}
+                    placeholder="Cari no. pengeluaran, nama pasien, dokter, atau resep..."
+                    className="w-full sm:w-72 md:w-80"
+                  />
+                  <select
+                    className="form-select w-full sm:w-48 h-9 py-1.5 text-xs font-medium"
+                    value={statusFilter}
+                    onChange={e => setStatusFilter(e.target.value)}
                   >
-                    <Filter className="w-3.5 h-3.5 text-primary-600" />Filter Unduhan
-                  </button>
-                  <button
-                    type="button"
-                    className="btn-success text-xs py-1.5 px-2.5 flex items-center gap-1"
-                    onClick={() => handleQuickExport('excel')}
-                    title="Unduh data pengeluaran stok pada tabel ini dalam format Excel (.xlsx)"
-                  >
-                    <FileSpreadsheet className="w-3.5 h-3.5" />Excel
-                  </button>
-                  <button
-                    type="button"
-                    className="btn-secondary text-xs py-1.5 px-2.5 flex items-center gap-1 border-red-200 text-red-700 hover:bg-red-50"
-                    onClick={() => handleQuickExport('pdf')}
-                    title="Unduh data pengeluaran stok pada tabel ini dalam format PDF (.pdf)"
-                  >
-                    <FileText className="w-3.5 h-3.5 text-red-600" />PDF
-                  </button>
+                    <option value="ALL">Semua Status</option>
+                    <option value="LUNAS">Lunas (Obat Pasien)</option>
+                    <option value="BELUM_LUNAS">Belum Lunas (Obat Pasien)</option>
+                    <option value="POSTED">Posted</option>
+                    <option value="DRAFT">Draft</option>
+                    <option value="CANCELLED">Dibatalkan (Batal Periksa)</option>
+                  </select>
                 </div>
-                <span className="ml-auto text-sm text-slate-500 font-sans font-medium">
-                  Menampilkan <strong>{fmtNum(filtered.length)}</strong> pengeluaran
-                </span>
+                <div className="flex flex-wrap items-center justify-between lg:justify-end gap-2.5 shrink-0">
+                  <span className="text-xs text-slate-500 font-sans font-medium mr-1">
+                    Menampilkan <strong className="text-slate-800">{fmtNum(filtered.length)}</strong> pengeluaran
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      className="inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-lg text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 shadow-sm transition-all active:scale-95 whitespace-nowrap cursor-pointer font-sans"
+                      onClick={openExportReportModal}
+                      title="Atur filter periode, tipe, dan status sebelum mengunduh laporan"
+                    >
+                      <Filter className="w-3.5 h-3.5" />
+                      <span>Filter Unduhan</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-lg text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 shadow-sm transition-all active:scale-95 whitespace-nowrap cursor-pointer font-sans"
+                      onClick={() => handleQuickExport('excel')}
+                      title="Unduh data pengeluaran stok pada tabel ini dalam format Excel (.xlsx)"
+                    >
+                      <FileSpreadsheet className="w-3.5 h-3.5" />
+                      <span>Excel</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-lg text-xs font-semibold text-white bg-red-600 hover:bg-red-700 shadow-sm transition-all active:scale-95 whitespace-nowrap cursor-pointer font-sans"
+                      onClick={() => handleQuickExport('pdf')}
+                      title="Unduh data pengeluaran stok pada tabel ini dalam format PDF (.pdf)"
+                    >
+                      <FileText className="w-3.5 h-3.5" />
+                      <span>PDF</span>
+                    </button>
+                  </div>
+                </div>
               </div>
             </div>
             <div className="w-full overflow-x-auto">
@@ -2121,24 +2115,27 @@ export default function StockOutflowPage() {
                 <div className="flex flex-wrap items-center gap-1.5">
                   <button
                     type="button"
-                    className="btn-secondary text-xs py-1.5 px-2.5 flex items-center gap-1 border-slate-300 text-slate-700 hover:bg-slate-100"
+                    className="inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-lg text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 shadow-sm transition-all active:scale-95 whitespace-nowrap cursor-pointer font-sans"
                     onClick={openExportReportModal}
                   >
-                    <Filter className="w-3.5 h-3.5 text-primary-600" />Filter Unduhan
+                    <Filter className="w-3.5 h-3.5" />
+                    <span>Filter Unduhan</span>
                   </button>
                   <button
                     type="button"
-                    className="btn-success text-xs py-1.5 px-2.5 flex items-center gap-1"
+                    className="inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-lg text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 shadow-sm transition-all active:scale-95 whitespace-nowrap cursor-pointer font-sans"
                     onClick={() => handleQuickExport('excel')}
                   >
-                    <FileSpreadsheet className="w-3.5 h-3.5" />Excel
+                    <FileSpreadsheet className="w-3.5 h-3.5" />
+                    <span>Excel</span>
                   </button>
                   <button
                     type="button"
-                    className="btn-secondary text-xs py-1.5 px-2.5 flex items-center gap-1 border-red-200 text-red-700 hover:bg-red-50"
+                    className="inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-lg text-xs font-semibold text-white bg-red-600 hover:bg-red-700 shadow-sm transition-all active:scale-95 whitespace-nowrap cursor-pointer font-sans"
                     onClick={() => handleQuickExport('pdf')}
                   >
-                    <FileText className="w-3.5 h-3.5 text-red-600" />PDF
+                    <FileText className="w-3.5 h-3.5" />
+                    <span>PDF</span>
                   </button>
                 </div>
               </div>
@@ -2209,16 +2206,32 @@ export default function StockOutflowPage() {
       {/* New Outflow Modal */}
       <Modal
         open={modal === 'new'}
-        onClose={() => setModal(null)}
+        onClose={() => { if (!isSaving) setModal(null) }}
         title={`Pengeluaran Stok Baru — ${outflowNumber}`}
         size="xl"
         footer={
-          <>
-            <button className="btn-secondary" onClick={() => setModal(null)}>Batal</button>
-            <button className="btn-success" onClick={handleSave}>
-              <CheckCircle className="w-4 h-4" />Simpan Pengeluaran
+          <div className="flex items-center justify-end gap-2">
+            <button
+              type="button"
+              className="inline-flex items-center justify-center gap-1.5 h-9 px-4 rounded-lg text-xs font-semibold text-white bg-amber-500 hover:bg-amber-600 shadow-sm transition-all active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+              onClick={() => setModal(null)}
+              disabled={isSaving}
+            >
+              Batal
             </button>
-          </>
+            <button
+              type="button"
+              className="inline-flex items-center justify-center gap-1.5 h-9 px-4 rounded-lg text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 shadow-sm transition-all active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+              onClick={handleSave}
+              disabled={isSaving}
+            >
+              {isSaving ? (
+                <><span className="animate-spin">⏳</span> Menyimpan...</>
+              ) : (
+                <><CheckCircle className="w-4 h-4" /> Simpan Pengeluaran</>
+              )}
+            </button>
+          </div>
         }
       >
         <div className="space-y-5">
@@ -2271,7 +2284,12 @@ export default function StockOutflowPage() {
           <div>
             <div className="flex items-center justify-between mb-2">
               <label className="form-label mb-0">Item yang Dikeluarkan *</label>
-              <button type="button" className="btn-ghost text-xs py-1" onClick={addItem}>
+              <button
+                type="button"
+                className="inline-flex items-center justify-center gap-1 h-8 px-3 rounded-lg text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 shadow-sm transition-all active:scale-95 cursor-pointer"
+                onClick={addItem}
+                disabled={isSaving}
+              >
                 <Plus className="w-3.5 h-3.5" />Tambah Item
               </button>
             </div>
@@ -2397,7 +2415,13 @@ export default function StockOutflowPage() {
 
           return (
             <>
-              <button className="btn-secondary" onClick={() => setModal(null)}>Tutup</button>
+              <button
+                type="button"
+                className="inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-lg text-xs font-semibold text-white bg-amber-500 hover:bg-amber-600 shadow-sm transition-all active:scale-95 cursor-pointer"
+                onClick={() => setModal(null)}
+              >
+                Tutup
+              </button>
               {isMedView && !isPaidView && (
                 <button
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold text-white bg-red-600 hover:bg-red-700 transition"
@@ -2577,7 +2601,7 @@ export default function StockOutflowPage() {
       {/* ═══ Patient Medicine Outflow Modal ═══════════════════════ */}
       <Modal
         open={modal === 'patient_medicine'}
-        onClose={() => { setModal(null); resetPatientMedForm() }}
+        onClose={() => { if (!isSavingPatientMed) { setModal(null); resetPatientMedForm() } }}
         title={editingPatientOutflow ? "Edit / Revisi Resep Obat Pasien (Tersambung ke Kasir)" : "Pengeluaran Obat Pasien (Apotek/Farmasi)"}
         size="xl"
       >
@@ -2694,7 +2718,8 @@ export default function StockOutflowPage() {
                 <button
                   type="button"
                   onClick={addPatientMedLine}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg hover:bg-emerald-100 transition font-sans"
+                  disabled={isSavingPatientMed}
+                  className="inline-flex items-center justify-center gap-1 h-8 px-3 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg shadow-sm transition-all active:scale-95 disabled:opacity-50 cursor-pointer font-sans"
                 >
                   <Plus className="w-3.5 h-3.5" /> Tambah Obat
                 </button>
@@ -2833,10 +2858,16 @@ export default function StockOutflowPage() {
               Dokumen resmi dilengkapi Kop Surat Klinik, Konfirmasi Status Stok Utuh, Blok Pengesahan &amp; Footer.
             </span>
             <div className="flex items-center gap-2">
-              <button type="button" className="btn-secondary" onClick={() => setModal(null)}>Tutup</button>
               <button
                 type="button"
-                className="btn-secondary flex items-center gap-1.5 border-red-200 text-red-700 hover:bg-red-50"
+                className="inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-lg text-xs font-semibold text-white bg-amber-500 hover:bg-amber-600 shadow-sm transition-all active:scale-95 cursor-pointer"
+                onClick={() => setModal(null)}
+              >
+                Tutup
+              </button>
+              <button
+                type="button"
+                className="inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-lg text-xs font-semibold text-white bg-red-600 hover:bg-red-700 shadow-sm transition-all active:scale-95 cursor-pointer"
                 onClick={() => {
                   exportCancelledMedicineOutflowPDF({
                     cancelledOutflows: filteredCancelledMedOutflows,
@@ -2847,12 +2878,12 @@ export default function StockOutflowPage() {
                   toast.success('Laporan PDF Obat Batal Periksa berhasil diunduh.')
                 }}
               >
-                <FileText className="w-4 h-4 text-red-600" />
+                <FileText className="w-3.5 h-3.5" />
                 Unduh PDF
               </button>
               <button
                 type="button"
-                className="btn-success flex items-center gap-1.5"
+                className="inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-lg text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 shadow-sm transition-all active:scale-95 cursor-pointer"
                 onClick={() => {
                   exportCancelledMedicineOutflowExcel({
                     cancelledOutflows: filteredCancelledMedOutflows,
@@ -2863,7 +2894,7 @@ export default function StockOutflowPage() {
                   toast.success('Laporan Excel Obat Batal Periksa berhasil diunduh.')
                 }}
               >
-                <FileSpreadsheet className="w-4 h-4" />
+                <FileSpreadsheet className="w-3.5 h-3.5" />
                 Unduh Excel
               </button>
             </div>
@@ -2926,7 +2957,7 @@ export default function StockOutflowPage() {
             </div>
             <div className="rounded-xl bg-slate-50 border border-slate-200 p-3">
               <p className="text-xs text-slate-600 font-medium">Total Unit Obat Dibatalkan</p>
-              <p className="text-xl font-extrabold text-slate-800 font-mono mt-0.5">
+              <p className="text-xl font-extrabold text-slate-800 tracking-tight font-sans mt-0.5">
                 {fmtNum(filteredCancelledMedOutflows.reduce((s, o) => s + (o.items || []).reduce((ss, it) => ss + Number(it.quantity || 0), 0), 0))} Unit
               </p>
             </div>
@@ -3014,10 +3045,16 @@ export default function StockOutflowPage() {
               Dokumen laporan dilengkapi Kop Surat Klinik, Ringkasan HPP &amp; Nilai Jual, Rincian Item, dan Blok Tanda Tangan.
             </span>
             <div className="flex items-center gap-2">
-              <button type="button" className="btn-secondary" onClick={() => setModal(null)}>Tutup</button>
               <button
                 type="button"
-                className="btn-secondary flex items-center gap-1.5 border-red-200 text-red-700 hover:bg-red-50 disabled:opacity-50"
+                className="inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-lg text-xs font-semibold text-white bg-amber-500 hover:bg-amber-600 shadow-sm transition-all active:scale-95 cursor-pointer"
+                onClick={() => setModal(null)}
+              >
+                Tutup
+              </button>
+              <button
+                type="button"
+                className="inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-lg text-xs font-semibold text-white bg-red-600 hover:bg-red-700 shadow-sm transition-all active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                 disabled={exportFilteredOutflows.length === 0}
                 onClick={() => {
                   if (exportFilteredOutflows.length === 0) {
@@ -3035,12 +3072,12 @@ export default function StockOutflowPage() {
                   toast.success(`Laporan PDF Pengeluaran Stok (${exportFilteredOutflows.length} transaksi) berhasil diunduh.`)
                 }}
               >
-                <FileText className="w-4 h-4 text-red-600" />
+                <FileText className="w-3.5 h-3.5" />
                 Unduh PDF
               </button>
               <button
                 type="button"
-                className="btn-success flex items-center gap-1.5 disabled:opacity-50"
+                className="inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-lg text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 shadow-sm transition-all active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                 disabled={exportFilteredOutflows.length === 0}
                 onClick={() => {
                   if (exportFilteredOutflows.length === 0) {
@@ -3058,7 +3095,7 @@ export default function StockOutflowPage() {
                   toast.success(`Laporan Excel Pengeluaran Stok (${exportFilteredOutflows.length} transaksi) berhasil diunduh.`)
                 }}
               >
-                <FileSpreadsheet className="w-4 h-4" />
+                <FileSpreadsheet className="w-3.5 h-3.5" />
                 Unduh Excel
               </button>
             </div>
@@ -3183,19 +3220,19 @@ export default function StockOutflowPage() {
             </div>
             <div className="rounded-xl bg-slate-50 border border-slate-200 p-3">
               <p className="text-[11px] text-slate-600 font-semibold">Total Unit Keluar</p>
-              <p className="text-lg font-extrabold text-slate-800 font-mono mt-0.5">
+              <p className="text-lg font-extrabold text-slate-800 tracking-tight font-sans mt-0.5">
                 {fmtNum(exportFilteredOutflows.reduce((s, o) => s + (o.items || []).reduce((ss, it) => ss + Number(it.quantity || 0), 0), 0))} unit
               </p>
             </div>
             <div className="rounded-xl bg-purple-50 border border-purple-200 p-3">
               <p className="text-[11px] text-purple-700 font-semibold">Total Nilai HPP</p>
-              <p className="text-lg font-extrabold text-purple-900 font-mono mt-0.5">
+              <p className="text-lg font-extrabold text-purple-900 tracking-tight font-sans mt-0.5">
                 {fmtIDR(exportFilteredOutflows.reduce((s, o) => s + Number(o.totalValue || 0), 0))}
               </p>
             </div>
             <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-3">
               <p className="text-[11px] text-emerald-700 font-semibold">Total Nilai Jual</p>
-              <p className="text-lg font-extrabold text-emerald-900 font-mono mt-0.5">
+              <p className="text-lg font-extrabold text-emerald-900 tracking-tight font-sans mt-0.5">
                 {fmtIDR(exportFilteredOutflows.reduce((s, o) => s + Number(o.totalSelling || 0), 0))}
               </p>
             </div>
